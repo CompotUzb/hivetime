@@ -12,6 +12,11 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 - On start a stored token is checked with `GET /api/auth/me`. If the server rejects it the app asks for a login again; if the server is unreachable the token is kept.
 - Plain `http` only for now, an `https` URL gives an error (see the ureq line in `Cargo.toml`).
 
+## Update notice
+
+- At start and every 6 hours the app runs `git ls-remote --tags` on the GitHub repo (git is there already: the installers need it) and reads the release tags (`vX.Y.Z`). It has no API rate limit and needs no TLS in the app (Q172).
+- When a release is newer than the running app it shows one notification per version and a line under "Last synced": "hivetime X.Y.Z is out. Update with: ./hivetime.sh update" (`.\hivetime.ps1 update` on Windows). It never updates by itself, and a failed check stays silent.
+
 ## Timer
 
 - The projects and tasks come from `GET /api/projects` each time the server accepts the token, and are cached, so they can be picked with no network. Archived ones are not offered.

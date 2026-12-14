@@ -76,6 +76,10 @@ struct App {
     last_synced: Option<i64>,
     /// The Completed tab is open instead of Open.
     show_completed: bool,
+    /// Newer releases found by the update check (Q172).
+    update_events: Option<Receiver<String>>,
+    /// The newest release above this one, shown under "Last synced".
+    update_available: Option<String>,
 }
 
 impl App {
@@ -110,7 +114,21 @@ impl App {
             new_task: String::new(),
             last_synced: None,
             show_completed: false,
+            update_events: None,
+            update_available: None,
         })
+    }
+
+    /// Takes the newest release the update check has found, if any.
+    fn take_updates(&mut self) {
+        if let Some(version) = self
+            .update_events
+            .iter()
+            .flat_map(Receiver::try_iter)
+            .last()
+        {
+            self.update_available = Some(version);
+        }
     }
 
     /// Starts measuring input; called once an idle source is listening.
@@ -578,6 +596,17 @@ impl App {
                 ui.spinner();
             }
         });
+        if let Some(version) = &self.update_available {
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(update::notice(version))
+                        .size(12.0)
+                        .color(theme::PRIMARY),
+                )
+                .wrap(),
+            );
+        }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             let (email, role) = match &self.user {
@@ -1215,6 +1244,7 @@ impl eframe::App for App {
         {
             self.message = message;
         }
+        self.take_updates();
         self.sync_when_due(ctx, now());
         ctx.request_repaint_after(Duration::from_secs(SYNC_EVERY as u64));
         if self.config.token.is_some() {
@@ -1575,6 +1605,8 @@ fn main() -> eframe::Result {
                 }
             });
             app.worker_messages = Some(messages);
+            let ctx = cc.egui_ctx.clone();
+            app.update_events = Some(update::watch(move || ctx.request_repaint()));
             Ok(Box::new(app))
         }),
     )

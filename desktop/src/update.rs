@@ -1,11 +1,129 @@
 //! Update notice: tells the user when a newer hivetime release is out (Q172).
+//!
+//! Releases are `vX.Y.Z` git tags (docs/RELEASING.md), read with `git ls-remote --tags`,
+//! which GitHub serves without the API's rate limit.
+
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+/// The repo the installers build from.
+const REPO_URL: &str = "https://github.com/abduvaliy-engineer/hivetime.git";
+
+/// How often a running app looks again.
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3_600);
+
+/// A release tag (`v1.2.3` or `1.2.3`) as numbers; None for anything else, pre-releases included.
+pub fn parse(name: &str) -> Option<(u64, u64, u64)> {
+    let parts: Vec<&str> = name.strip_prefix('v').unwrap_or(name).split('.').collect();
+    let [major, minor, patch] = parts.as_slice() else {
+        return None;
+    };
+    Some((number(major)?, number(minor)?, number(patch)?))
+}
+
+/// Digits only, so "+1" or "1-rc1" are not numbers.
+fn number(part: &str) -> Option<u64> {
+    if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok()
+}
+
+/// The newest release in `tags` when it is newer than `current`, as "X.Y.Z".
+pub fn newer(current: &str, tags: &[String]) -> Option<String> {
+    let running = parse(current)?;
+    let newest = tags.iter().filter_map(|tag| parse(tag.as_str())).max()?;
+    (newest > running).then(|| format!("{}.{}.{}", newest.0, newest.1, newest.2))
+}
+
+/// Tag names in a `git-upload-pack` ref advertisement, each once, in the order given.
+pub fn tags_in(advertisement: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for word in advertisement.split(|c: char| c.is_whitespace() || c == '\0') {
+        if let Some(tag) = word.strip_prefix("refs/tags/") {
+            // An annotated tag is listed twice, the second time peeled to its commit.
+            let tag = tag.trim_end_matches("^{}");
+            if !tags.iter().any(|known| known == tag) {
+                tags.push(tag.to_string());
+            }
+        }
+    }
+    tags
+}
+
+/// What the user types to update, in the folder they cloned hivetime into.
+pub fn command() -> &'static str {
+    if cfg!(windows) {
+        r".\hivetime.ps1 update"
+    } else {
+        "./hivetime.sh update"
+    }
+}
+
+/// The text of the notice for `version`.
+pub fn notice(version: &str) -> String {
+    format!("hivetime {version} is out. Update with: {}", command())
+}
+
+/// The tags of the git repo at `repo` (a URL or a path), read with `git ls-remote --tags`.
+///
+/// git is already there: both installers need it. It brings its own https, so the app needs no TLS.
+///
+/// # Errors
+///
+/// The reason as text when git is missing, the repo cannot be reached or git fails.
+pub fn fetch_tags(repo: &str) -> Result<Vec<String>, String> {
+    let mut git = Command::new("git");
+    git.args(["ls-remote", "--tags", "--", repo])
+        // The repo is public: never stop to ask for a login.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: the app has no console, so git would flash one of its own.
+        std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
+    }
+    let output = git
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(tags_in(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Checks now and every CHECK_EVERY on a thread of its own; sends each newer version once.
+///
+/// Each new version also shows a desktop notification, and `wake` repaints the window.
+pub fn watch(wake: impl Fn() + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut told: Option<String> = None;
+        loop {
+            // A failed check stays silent: being offline is normal for this app.
+            if let Ok(tags) = fetch_tags(REPO_URL)
+                && let Some(version) = newer(env!("CARGO_PKG_VERSION"), &tags)
+                && told.as_ref() != Some(&version)
+            {
+                crate::notify::show(&notice(&version));
+                // The window is gone, so nobody listens any more.
+                if sender.send(version.clone()).is_err() {
+                    return;
+                }
+                wake();
+                told = Some(version);
+            }
+            thread::sleep(CHECK_EVERY);
+        }
+    });
+    receiver
+}
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::thread;
-
     use super::*;
 
     /// The start of a `git-upload-pack` ref advertisement as GitHub sends it.
@@ -70,39 +188,42 @@ mod tests {
         assert!(text.contains(command()), "{text}");
     }
 
-    #[test]
-    fn fetch_reads_the_tags_from_the_repo_over_http() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 4096];
-            let read = stream.read(&mut request).unwrap();
-            let body = REFS.as_bytes();
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(body).unwrap();
-            String::from_utf8_lossy(&request[..read]).into_owned()
-        });
-        assert_eq!(
-            fetch_tags(&base).unwrap(),
-            tags(&["v0.1.0", "v0.2.0", "v0.3.0-rc1"])
-        );
-        let request = server.join().unwrap();
-        assert!(
-            request.starts_with("GET /info/refs?service=git-upload-pack "),
-            "{request}"
-        );
+    /// A local git repo with one commit and these tags; the last one is annotated.
+    fn repo_with_tags(name: &str, names: &[&str]) -> String {
+        let dir =
+            std::env::temp_dir().join(format!("hivetime-update-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(&dir)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        for (index, &tag) in names.iter().enumerate() {
+            if index + 1 == names.len() {
+                git(&["tag", "-a", tag, "-m", tag]);
+            } else {
+                git(&["tag", tag]);
+            }
+        }
+        dir.to_string_lossy().into_owned()
     }
 
     #[test]
-    fn a_dead_repo_url_is_an_error_not_a_panic() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
-        assert!(fetch_tags(&base).is_err());
+    fn fetch_reads_the_tags_of_a_repo_with_git() {
+        let repo = repo_with_tags("tags", &["v0.1.0", "v0.2.0"]);
+        assert_eq!(fetch_tags(&repo).unwrap(), tags(&["v0.1.0", "v0.2.0"]));
+    }
+
+    #[test]
+    fn a_missing_repo_is_an_error_not_a_panic() {
+        let missing = std::env::temp_dir().join(format!("hivetime-no-repo-{}", std::process::id()));
+        assert!(fetch_tags(&missing.to_string_lossy()).is_err());
     }
 }
