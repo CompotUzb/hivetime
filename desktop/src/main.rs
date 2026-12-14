@@ -9,6 +9,7 @@ mod notify;
 mod screenshot;
 mod store;
 mod theme;
+mod update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -2034,6 +2035,18 @@ mod tests {
         let midnight = stored(&app).local_midnight(1_796_727_600).unwrap();
         assert_eq!(local_time(midnight), "00:00");
         assert_eq!(local_time(midnight + 9 * 3_600 + 5 * 60 + 59), "09:05");
+    }
+
+    #[test]
+    fn a_newer_release_from_the_update_check_shows_in_the_app() {
+        let mut app = app("update-notice", None);
+        let (sender, receiver) = mpsc::channel();
+        app.update_events = Some(receiver);
+        assert_eq!(app.update_available, None);
+        sender.send("0.2.0".to_string()).unwrap();
+        sender.send("0.3.0".to_string()).unwrap();
+        app.take_updates();
+        assert_eq!(app.update_available.as_deref(), Some("0.3.0"));
     }
 
     #[test]
