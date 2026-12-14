@@ -82,9 +82,35 @@ impl Meter {
     }
 }
 
+/// Turns polled "seconds since the last input" into the same events as Hyprland's signal (Q168).
+// Only Windows and macOS poll; Linux gets events pushed by the compositor.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+#[derive(Debug, Default)]
+pub struct Poller {
+    idle: bool,
+}
+
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+impl Poller {
+    /// One poll at `now`, `quiet` whole seconds after the last input; an event when the state flips.
+    pub fn feed(&mut self, now: i64, quiet: i64) -> Option<IdleEvent> {
+        match (self.idle, quiet >= 1) {
+            (false, true) => {
+                self.idle = true;
+                Some(IdleEvent::Idle(now - quiet))
+            }
+            (true, false) => {
+                self.idle = false;
+                Some(IdleEvent::Resumed(now))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Starts listening for Hyprland's input-idle signal (`ext-idle-notify` v2, 1 s threshold).
 ///
-/// Returns None when the compositor does not offer it (X11, Windows, old compositors):
+/// Returns None when the compositor does not offer it (X11, GNOME, old compositors):
 /// the app then claims no activity at all rather than guessing.
 #[cfg(target_os = "linux")]
 pub fn watch(
@@ -93,11 +119,70 @@ pub fn watch(
     wayland::watch(on_event)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Polls the system's time since the last keyboard or mouse input once a second.
+///
+/// Returns None when the system cannot tell, so the app claims no activity rather than guessing.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn watch(
+    mut on_event: impl FnMut(IdleEvent) + Send + 'static,
+) -> Option<std::sync::mpsc::Receiver<IdleEvent>> {
+    seconds_since_input()?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut poller = Poller::default();
+        loop {
+            let event = seconds_since_input().and_then(|quiet| poller.feed(crate::now(), quiet));
+            if let Some(event) = event {
+                // The window is gone, so nobody listens any more.
+                if sender.send(event).is_err() {
+                    return;
+                }
+                on_event(event);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
+    Some(receiver)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn watch(
     _on_event: impl FnMut(IdleEvent) + Send + 'static,
 ) -> Option<std::sync::mpsc::Receiver<IdleEvent>> {
     None
+}
+
+/// Whole seconds since the last keyboard or mouse input in this Windows session.
+#[cfg(target_os = "windows")]
+fn seconds_since_input() -> Option<i64> {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is a valid LASTINPUTINFO with `cbSize` set, which is all the call reads.
+    if unsafe { GetLastInputInfo(&mut info) } == 0 {
+        return None;
+    }
+    // SAFETY: GetTickCount takes no arguments and cannot fail.
+    let now = unsafe { GetTickCount() };
+    // Both count milliseconds since boot and wrap every 49.7 days, so the difference wraps too.
+    Some(i64::from(now.wrapping_sub(info.dwTime) / 1000))
+}
+
+/// Whole seconds since the last keyboard or mouse input in this macOS login session.
+#[cfg(target_os = "macos")]
+fn seconds_since_input() -> Option<i64> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+    // kCGEventSourceStateCombinedSessionState (0) and kCGAnyInputEventType (all bits); needs no permission.
+    // SAFETY: plain values in, a plain number out.
+    let quiet = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
+    (quiet.is_finite() && quiet >= 0.0).then_some(quiet as i64)
 }
 
 #[cfg(target_os = "linux")]

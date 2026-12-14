@@ -1,8 +1,11 @@
 //! hivetime desktop app: log in to the server, pick a task and track time on it.
+// A release build on Windows opens no console window beside the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod activity;
 mod api;
 mod config;
+mod notify;
 mod screenshot;
 mod store;
 mod theme;
@@ -1334,14 +1337,16 @@ fn local(e: rusqlite::Error) -> ApiError {
 
 /// A Unix second as the local `HH:MM` the user sees on their clock.
 fn local_time(seconds: i64) -> String {
-    // shortcut: no timezone crate; `date` turns the second into local time, fine for a prompt shown at a human pace.
-    std::process::Command::new("date")
-        .args(["-d", &format!("@{seconds}"), "+%H:%M"])
-        .output()
-        .ok()
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .map(|text| text.trim().to_string())
-        .unwrap_or_else(|| clock(seconds % 86_400)[..5].to_string())
+    // The bundled SQLite knows the system timezone on every system, the same way the store finds local midnight.
+    rusqlite::Connection::open_in_memory()
+        .and_then(|db| {
+            db.query_row(
+                "SELECT strftime('%H:%M', ?1, 'unixepoch', 'localtime')",
+                [seconds],
+                |row| row.get(0),
+            )
+        })
+        .unwrap_or_else(|_| clock(seconds % 86_400)[..5].to_string())
 }
 
 /// A padded block of the left column with a 1 px line under it.
@@ -1540,9 +1545,7 @@ fn main() -> eframe::Result {
                                 "You were idle {} min. Open hivetime to keep or drop it.",
                                 away / 60
                             );
-                            let _ = std::process::Command::new("notify-send")
-                                .args(["hivetime", &text])
-                                .spawn();
+                            notify::show(&text);
                         }
                     }
                 }
