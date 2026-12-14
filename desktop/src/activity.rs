@@ -252,4 +252,48 @@ mod tests {
         let mut meter = Meter::new(1_000);
         assert_eq!(meter.resumed(1_010), None);
     }
+
+    #[test]
+    fn a_poll_with_recent_input_reports_nothing() {
+        let mut poller = Poller::default();
+        assert_eq!(poller.feed(1_000, 0), None);
+    }
+
+    #[test]
+    fn a_second_without_input_is_idle_since_the_last_input() {
+        let mut poller = Poller::default();
+        assert_eq!(poller.feed(1_000, 3), Some(IdleEvent::Idle(997)));
+    }
+
+    #[test]
+    fn idle_is_reported_once_while_it_lasts() {
+        let mut poller = Poller::default();
+        poller.feed(1_000, 1);
+        assert_eq!(poller.feed(1_001, 2), None);
+        assert_eq!(poller.feed(1_300, 301), None);
+    }
+
+    #[test]
+    fn input_after_idle_is_reported_as_resumed_now() {
+        let mut poller = Poller::default();
+        poller.feed(1_000, 1);
+        assert_eq!(poller.feed(1_400, 0), Some(IdleEvent::Resumed(1_400)));
+        assert_eq!(poller.feed(1_401, 0), None);
+    }
+
+    #[test]
+    fn polled_events_drive_the_meter_like_the_wayland_signal() {
+        let mut poller = Poller::default();
+        let mut meter = Meter::new(1_000);
+        for (now, quiet) in [(1_029, 0), (1_031, 1), (1_399, 369), (1_400, 0)] {
+            match poller.feed(now, quiet) {
+                Some(IdleEvent::Idle(at)) => meter.idled(at),
+                Some(IdleEvent::Resumed(at)) => {
+                    assert_eq!(meter.resumed(at), Some((1_030, 1_400)));
+                }
+                None => {}
+            }
+        }
+        assert_eq!(meter.take(1_450), vec![(1_000, 1_030), (1_400, 1_450)]);
+    }
 }

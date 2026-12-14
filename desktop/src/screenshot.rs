@@ -102,12 +102,48 @@ mod tests {
         assert_eq!(shrink(b"not an image"), None);
     }
 
+    #[test]
+    fn windows_bgra_pixels_become_rgb() {
+        // Two pixels as GDI writes them: blue-green-red-unused.
+        let image = bgra_to_rgb(2, 1, &[1, 2, 3, 0, 10, 20, 30, 255]).unwrap();
+        assert_eq!(image.as_raw(), &[3, 2, 1, 30, 20, 10]);
+    }
+
+    #[test]
+    fn a_short_bgra_buffer_is_no_image() {
+        assert_eq!(bgra_to_rgb(2, 2, &[0; 8]), None);
+    }
+
+    #[test]
+    fn monitors_are_stitched_left_to_right() {
+        let left = RgbImage::from_pixel(4, 3, image::Rgb([1, 1, 1]));
+        let right = RgbImage::from_pixel(2, 5, image::Rgb([2, 2, 2]));
+        let both = stitch(vec![left, right]).unwrap();
+        assert_eq!((both.width(), both.height()), (6, 5));
+        assert_eq!(both.get_pixel(0, 0), &image::Rgb([1, 1, 1]));
+        assert_eq!(both.get_pixel(4, 4), &image::Rgb([2, 2, 2]));
+        // Below the shorter monitor stays black.
+        assert_eq!(both.get_pixel(0, 4), &image::Rgb([0, 0, 0]));
+    }
+
+    #[test]
+    fn no_monitors_is_no_image() {
+        assert_eq!(stitch(Vec::new()), None);
+    }
+
+    #[test]
+    fn a_wide_stitched_image_is_shrunk_like_a_capture() {
+        let wide = RgbImage::from_pixel(2_560, 720, image::Rgb([9, 9, 9]));
+        let image = image::load_from_memory(&finish(wide.into()).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (WIDTH, 360));
+    }
+
     /// Takes one real screenshot of this machine and shows the notification.
     /// Run by hand: `cargo test real_capture -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn real_capture() {
-        let jpeg = capture().expect("grim captured nothing");
+        let jpeg = capture().expect("the capture tool captured nothing");
         let image = image::load_from_memory(&jpeg).unwrap();
         println!(
             "JPEG {} bytes, {}x{}",

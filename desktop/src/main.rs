@@ -2026,6 +2026,14 @@ mod tests {
     }
 
     #[test]
+    fn local_time_of_local_midnight_is_midnight_on_every_system() {
+        let app = app("local-midnight", None);
+        let midnight = stored(&app).local_midnight(1_796_727_600).unwrap();
+        assert_eq!(local_time(midnight), "00:00");
+        assert_eq!(local_time(midnight + 9 * 3_600 + 5 * 60 + 59), "09:05");
+    }
+
+    #[test]
     fn new_app_loads_the_stored_config() {
         let app = app("loads", Some("tok-123"));
         assert_eq!(app.config.token.as_deref(), Some("tok-123"));
