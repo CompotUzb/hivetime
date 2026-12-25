@@ -139,6 +139,56 @@ mod tests {
     }
 
     #[test]
+    fn a_server_address_loses_spaces_and_trailing_slashes() {
+        for typed in [
+            "http://192.168.1.10:8300",
+            "  http://192.168.1.10:8300 ",
+            "http://192.168.1.10:8300/",
+            " http://192.168.1.10:8300// ",
+        ] {
+            assert_eq!(
+                server_address(typed).as_deref(),
+                Ok("http://192.168.1.10:8300"),
+                "{typed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_server_address_may_have_a_host_name_and_a_path() {
+        for typed in ["http://localhost", "http://office.lan/hivetime"] {
+            assert_eq!(server_address(typed).as_deref(), Ok(typed));
+        }
+    }
+
+    #[test]
+    fn an_https_address_is_refused_because_the_app_has_no_tls() {
+        let error = server_address("https://time.example.com").unwrap_err();
+        assert!(error.contains("https"), "{error}");
+        assert!(error.contains("http://"), "{error}");
+    }
+
+    #[test]
+    fn anything_but_an_http_address_is_refused() {
+        for typed in [
+            "",
+            "   ",
+            "192.168.1.10:8300",
+            "localhost",
+            "ftp://192.168.1.10",
+            "http://",
+            "http:///",
+            "http://:8300",
+            "http://my server",
+            "http://192.168.1.10:8300/?a=1",
+            "http://192.168.1.10:8300/#top",
+        ] {
+            let error = server_address(typed).expect_err(typed);
+            assert!(error.contains("http://"), "{typed:?}: {error}");
+        }
+    }
+
+    #[test]
     fn path_is_the_hivetime_config_file() {
         assert!(path().ends_with("hivetime/config.json"));
     }

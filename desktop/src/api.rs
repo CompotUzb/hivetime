@@ -645,6 +645,30 @@ mod tests {
     }
 
     #[test]
+    fn a_task_name_over_100_characters_is_explained() {
+        let (url, _server) = fake_server("422 Unprocessable Entity", r#"{"detail": []}"#);
+        // Two bytes each, so counting bytes would report 202.
+        let name = "\u{e9}".repeat(101);
+        assert_eq!(
+            create_task(&url, "tok-123", 1, &name),
+            Err(ApiError::Other(
+                "The task name has 101 characters, the most is 100".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_short_task_name_the_server_refuses_is_not_called_too_long() {
+        let (url, _server) = fake_server("422 Unprocessable Entity", r#"{"detail": []}"#);
+        assert_eq!(
+            create_task(&url, "tok-123", 1, "Hero"),
+            Err(ApiError::Other(
+                "The server did not accept this task name".into()
+            ))
+        );
+    }
+
+    #[test]
     fn complete_task_archives_it() {
         let (url, server) = fake_server("200 OK", TASK);
         complete_task(&url, "tok-123", 13).unwrap();

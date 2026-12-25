@@ -2564,6 +2564,58 @@ mod tests {
         assert_eq!(app.message, "Could not reach the server");
     }
 
+    /// An app that has just sent "Hero" to the server as a new task of project 1.
+    fn adding_a_task(name: &str) -> App {
+        let mut app = pulled(app(name, Some("tok-123")));
+        app.project = Some(1);
+        app.new_task = "Hero ".into();
+        app.create_task(&egui::Context::default());
+        assert!(app.pending.is_some());
+        app
+    }
+
+    #[test]
+    fn a_task_name_stays_when_creating_the_task_fails() {
+        let mut app = adding_a_task("task-name-kept");
+        app.handle(
+            &egui::Context::default(),
+            Reply::TaskCreated(1, Err(unreachable())),
+        );
+        assert_eq!(app.new_task.trim(), "Hero");
+        assert_eq!(app.message, "Could not reach the server");
+    }
+
+    #[test]
+    fn a_created_task_empties_the_field() {
+        let mut app = adding_a_task("task-name-cleared");
+        app.handle(
+            &egui::Context::default(),
+            Reply::TaskCreated(1, Ok(task_named(13, "Hero"))),
+        );
+        assert_eq!(app.new_task, "");
+    }
+
+    #[test]
+    fn a_name_typed_while_the_last_task_is_created_stays() {
+        let mut app = adding_a_task("task-name-next");
+        app.new_task = "Footer".into();
+        app.handle(
+            &egui::Context::default(),
+            Reply::TaskCreated(1, Ok(task_named(13, "Hero"))),
+        );
+        assert_eq!(app.new_task, "Footer");
+    }
+
+    #[test]
+    fn trying_a_task_again_clears_the_old_error() {
+        let mut app = pulled(app("task-retry", Some("tok-123")));
+        app.project = Some(1);
+        app.new_task = "Hero".into();
+        app.message = "Could not reach the server".into();
+        app.create_task(&egui::Context::default());
+        assert_eq!(app.message, "");
+    }
+
     #[test]
     fn search_filters_projects_by_name_ignoring_case() {
         let mut app = app("search", Some("tok-123"));
@@ -2609,6 +2661,98 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| app.login_form(ctx, ui));
             });
         }
+    }
+
+    /// Draws one frame of the login card; the id and text of everything a screen reader sees on it.
+    fn login_card(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(egui::accesskit::NodeId, String)> {
+        ctx.enable_accesskit();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.login_form(ctx, ui));
+        });
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        nodes
+            .iter()
+            .filter_map(|(id, node)| Some((*id, node.label().or(node.value())?.to_string())))
+            .collect()
+    }
+
+    #[test]
+    fn the_server_link_shows_the_address_and_opens_the_field() {
+        let mut app = app("server-link", None);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let card = login_card(&mut app, &ctx, vec![]);
+        let link = card
+            .iter()
+            .find(|(_, text)| text == "Server: http://127.0.0.1:9")
+            .expect("no server link on the login card");
+        assert!(!card.iter().any(|(_, text)| text == "Server"));
+        let click = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target: link.0,
+            data: None,
+        };
+        login_card(
+            &mut app,
+            &ctx,
+            vec![egui::Event::AccessKitActionRequest(click)],
+        );
+        assert!(app.server_open);
+        let card = login_card(&mut app, &ctx, vec![]);
+        let texts: Vec<_> = card.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(texts.contains(&"Server"), "{texts:?}");
+        assert!(texts.contains(&"http://127.0.0.1:9"), "{texts:?}");
+        assert!(!texts.contains(&"Server: http://127.0.0.1:9"), "{texts:?}");
+    }
+
+    #[test]
+    fn a_login_goes_to_the_typed_server_and_saves_it() {
+        let ctx = egui::Context::default();
+        let mut app = app("server-typed", None);
+        app.server = " http://localhost:9/ ".into();
+        app.log_in(&ctx);
+        assert!(app.pending.is_some());
+        assert_eq!(app.config.server_url, "http://localhost:9");
+        app.handle(&ctx, Reply::Login(Ok("tok-123".into())));
+        let saved = Config::load(&app.config_path);
+        assert_eq!(saved.server_url, "http://localhost:9");
+        assert_eq!(saved.token.as_deref(), Some("tok-123"));
+    }
+
+    #[test]
+    fn a_failed_login_does_not_save_the_typed_server() {
+        let ctx = egui::Context::default();
+        let mut app = app("server-failed", None);
+        app.server = "http://localhost:9".into();
+        app.log_in(&ctx);
+        app.handle(&ctx, Reply::Login(Err(unreachable())));
+        assert_eq!(app.server, "http://localhost:9");
+        assert_eq!(
+            Config::load(&app.config_path).server_url,
+            "http://127.0.0.1:9"
+        );
+    }
+
+    #[test]
+    fn a_refused_server_address_sends_nothing_and_opens_the_field() {
+        let mut app = app("server-refused", None);
+        app.server = "https://time.example.com".into();
+        app.password = "secret-pass".into();
+        app.log_in(&egui::Context::default());
+        assert!(app.pending.is_none());
+        assert!(app.message.contains("http://"), "{}", app.message);
+        assert!(app.server_open);
+        // Typing the password again for a typo in the address would be a nuisance.
+        assert_eq!(app.password, "secret-pass");
+        assert_eq!(app.config.server_url, "http://127.0.0.1:9");
     }
 
     #[test]
