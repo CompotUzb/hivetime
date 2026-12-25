@@ -31,6 +31,8 @@ pub struct Store {
     conn: Connection,
     /// Email of the logged-in account: new entries are stamped with it and only its entries are uploaded.
     account: Option<String>,
+    /// Address of the server in use: task ids mean nothing on another one, so entries and projects keep theirs (Q183).
+    server: Option<String>,
     /// Whether an idle source measures input, so new entries carry activity data.
     tracks_activity: bool,
     /// Where screenshots wait for upload, beside the database.
@@ -125,9 +127,20 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        // Rows from before stay without a server until `adopt` names it.
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 5 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE time_entries ADD COLUMN server TEXT;
+                 ALTER TABLE projects_cache ADD COLUMN server TEXT;
+                 PRAGMA user_version = 6;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self {
             conn,
             account: None,
+            server: None,
             tracks_activity: false,
             shots_dir: path.with_file_name("screenshots"),
         })
@@ -197,6 +210,46 @@ impl Store {
         self.account = account.map(Into::into);
     }
 
+    /// Sets the server new entries belong to and whose entries are uploaded, as `Config::server` writes it.
+    pub fn set_server(&mut self, server: Option<&str>) {
+        self.server = server.map(Into::into);
+    }
+
+    /// Gives the rows from before servers were recorded to the current one (Q183).
+    pub fn adopt(&self) -> rusqlite::Result<()> {
+        for table in ["time_entries", "projects_cache"] {
+            self.conn.execute(
+                &format!("UPDATE {table} SET server = ?1 WHERE server IS NULL"),
+                [&self.server],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Whether the running entry belongs to a server other than the current one.
+    pub fn runs_elsewhere(&self) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM time_entries WHERE stopped_at IS NULL AND server <> ?1)",
+            [&self.server],
+            |row| row.get(0),
+        )
+    }
+
+    /// Other servers with the number of stopped entries they do not have yet, or not all screenshots of.
+    pub fn waiting_elsewhere(&self) -> rusqlite::Result<Vec<(String, i64)>> {
+        // Of every account, because nobody else would say that this time is still here.
+        self.conn
+            .prepare(
+                "SELECT server, COUNT(*) FROM time_entries e
+                 WHERE stopped_at IS NOT NULL AND server <> ?1
+                   AND (synced = 0
+                        OR EXISTS (SELECT 1 FROM screenshots s WHERE s.entry_client_id = e.client_id))
+                 GROUP BY server ORDER BY server",
+            )?
+            .query_map([&self.server], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
     /// Forgets the cached projects, which belong to the account that logged out.
     pub fn clear_projects(&self) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM projects_cache", [])?;
@@ -229,9 +282,10 @@ impl Store {
                 "SELECT task_id, SUM(MIN(COALESCE(stopped_at, ?2), ?2) - MAX(started_at, ?1))
                  FROM time_entries
                  WHERE COALESCE(stopped_at, ?2) > ?1 AND (account IS NULL OR account = ?3)
+                   AND (server IS NULL OR server = ?4)
                  GROUP BY task_id",
             )?
-            .query_map((midnight, now, &self.account), |row| {
+            .query_map((midnight, now, &self.account, &self.server), |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?
             .collect()
@@ -242,17 +296,21 @@ impl Store {
         let json = serde_json::to_string(projects)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
         self.conn.execute(
-            "INSERT OR REPLACE INTO projects_cache (id, json) VALUES (1, ?1)",
-            [json],
+            "INSERT OR REPLACE INTO projects_cache (id, json, server) VALUES (1, ?1, ?2)",
+            (json, &self.server),
         )?;
         Ok(())
     }
 
-    /// The projects and tasks as the server last sent them.
+    /// The projects and tasks as the current server last sent them.
     pub fn projects(&self) -> rusqlite::Result<Vec<Project>> {
         let json: Option<String> = self
             .conn
-            .query_row("SELECT json FROM projects_cache", [], |row| row.get(0))
+            .query_row(
+                "SELECT json FROM projects_cache WHERE server IS NULL OR server = ?1",
+                [&self.server],
+                |row| row.get(0),
+            )
             .optional()?;
         // A cache written by another version of the app counts as empty until the server is asked again.
         Ok(json
@@ -263,15 +321,45 @@ impl Store {
     /// Starts a time entry on the task under a new client id, stopping a running one first.
     pub fn start(&self, task_id: i64, now: i64) -> rusqlite::Result<Running> {
         self.stop(now)?;
+        self.insert(task_id, now, &self.account, &self.server)
+    }
+
+    /// Cuts `since` to `back` out of the running entry; the part after it keeps the server and account of the first.
+    pub fn split(&self, since: i64, back: i64) -> rusqlite::Result<Option<Running>> {
+        type Owner = (i64, Option<String>, Option<String>);
+        let owner: Option<Owner> = self
+            .conn
+            .query_row(
+                "SELECT task_id, account, server FROM time_entries WHERE stopped_at IS NULL",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        self.stop(since)?;
+        owner
+            .map(|(task_id, account, server)| self.insert(task_id, back, &account, &server))
+            .transpose()
+    }
+
+    /// Adds a running entry under a new client id.
+    fn insert(
+        &self,
+        task_id: i64,
+        now: i64,
+        account: &Option<String>,
+        server: &Option<String>,
+    ) -> rusqlite::Result<Running> {
         self.conn.execute(
-            "INSERT INTO time_entries (client_id, task_id, started_at, account, activity_known, heartbeat_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?3)",
+            "INSERT INTO time_entries
+                 (client_id, task_id, started_at, account, activity_known, heartbeat_at, server)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?6)",
             (
                 Uuid::new_v4().to_string(),
                 task_id,
                 now,
-                &self.account,
+                account,
                 self.tracks_activity,
+                server,
             ),
         )?;
         Ok(Running {
@@ -306,7 +394,7 @@ impl Store {
             .optional()
     }
 
-    /// The stopped time entries of the current account the server does not have yet, oldest first.
+    /// The stopped time entries of the current account and server the server does not have yet, oldest first.
     pub fn unsynced(&self) -> rusqlite::Result<Vec<TimeEntry>> {
         let rows: Vec<(TimeEntry, bool)> = self
             .conn
@@ -318,9 +406,10 @@ impl Store {
                  FROM time_entries
                  WHERE stopped_at IS NOT NULL AND synced = 0
                    AND (account IS NULL OR account = ?1)
+                   AND (server IS NULL OR server = ?2)
                  ORDER BY started_at",
             )?
-            .query_map([&self.account], |row| {
+            .query_map((&self.account, &self.server), |row| {
                 let entry = TimeEntry {
                     client_id: row.get(0)?,
                     task_id: row.get(1)?,
@@ -382,7 +471,7 @@ impl Store {
         Ok(added? == 1)
     }
 
-    /// The screenshots of the current account whose time entry the server has, oldest first (Q106).
+    /// The screenshots of the current account and server whose time entry the server has, oldest first (Q106).
     pub fn unsynced_screenshots(&self) -> rusqlite::Result<Vec<Screenshot>> {
         self.conn
             .prepare(
@@ -390,9 +479,10 @@ impl Store {
                         strftime('%Y-%m-%dT%H:%M:%SZ', s.taken_at, 'unixepoch')
                  FROM screenshots s JOIN time_entries e ON e.client_id = s.entry_client_id
                  WHERE e.synced = 1 AND (e.account IS NULL OR e.account = ?1)
+                   AND (e.server IS NULL OR e.server = ?2)
                  ORDER BY s.taken_at",
             )?
-            .query_map([&self.account], |row| {
+            .query_map((&self.account, &self.server), |row| {
                 let client_id: String = row.get(0)?;
                 Ok(Screenshot {
                     path: self.shot_path(&client_id),

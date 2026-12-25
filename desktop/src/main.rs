@@ -101,8 +101,15 @@ struct App {
 impl App {
     fn new(config_path: PathBuf, store_path: PathBuf) -> rusqlite::Result<Self> {
         let mut store = Store::open(&store_path)?;
-        let config = Config::load(&config_path);
+        let saved = Config::saved(&config_path);
+        let known = saved.is_some();
+        let config = saved.unwrap_or_default();
         store.set_account(config.account.as_deref());
+        store.set_server(Some(&config.server()));
+        // Without a config file the address is only the default, so the next login adopts them instead (Q183).
+        if known {
+            store.adopt()?;
+        }
         let running = store.running()?;
         // An entry still running here was left by a crash: ask about the time since the last heartbeat (Q178).
         let back = now();
@@ -222,19 +229,18 @@ impl App {
             return;
         };
         let IdlePrompt { since, back, .. } = prompt;
-        let task = self
+        let still_running = self
             .running
             .as_ref()
-            .filter(|running| running.started_at == prompt.entry_started_at)
-            .map(|running| running.task_id);
-        let result = match (answer, task) {
-            (IdleAnswer::Keep, _) | (_, None) => Ok(()),
-            (IdleAnswer::DropAndContinue, Some(task)) => self.store.stop(since).and_then(|()| {
-                self.running = Some(self.store.start(task, back)?);
+            .is_some_and(|running| running.started_at == prompt.entry_started_at);
+        let result = match (answer, still_running) {
+            (IdleAnswer::Keep, _) | (_, false) => Ok(()),
+            (IdleAnswer::DropAndContinue, true) => self.store.split(since, back).and_then(|next| {
+                self.running = next;
                 // The answer may come long after `back`, and the app was alive all that time.
                 self.store.beat(now)
             }),
-            (IdleAnswer::DropAndStop, Some(_)) => self.store.stop(since).map(|()| {
+            (IdleAnswer::DropAndStop, true) => self.store.stop(since).map(|()| {
                 self.running = None;
                 // Input since the break belongs to no entry now.
                 if let Some(meter) = self.meter.as_mut() {
@@ -381,6 +387,22 @@ impl App {
         self.request(ctx, move || call(&url, &token));
     }
 
+    /// Keeps what belongs to another server apart from the one just logged in to (Q183).
+    fn enter_server(&mut self) {
+        self.store.set_server(Some(&self.config.server()));
+        let elsewhere = self
+            .store
+            .adopt()
+            .and_then(|()| self.store.runs_elsewhere());
+        match elsewhere {
+            // Its task does not exist here, so the entry ends and waits for its own server.
+            Ok(true) => self.stop_timer(now()),
+            Ok(false) => {}
+            Err(e) => self.message = format!("Could not use the local database: {e}"),
+        }
+        self.projects = self.store.projects().unwrap_or_default();
+    }
+
     fn log_out(&mut self) {
         // The time tracked so far belongs to the user who is leaving.
         self.stop_timer(now());
@@ -410,6 +432,8 @@ impl App {
         match reply {
             Reply::Login(Ok(token)) => {
                 self.config.token = Some(token);
+                // Before the save, which is what lets the worker upload.
+                self.enter_server();
                 self.save();
                 self.sync_at = 0;
                 self.sync_when_due(ctx, now());
@@ -676,6 +700,13 @@ impl App {
                 ui.spinner();
             }
         });
+        for (server, count) in self.store.waiting_elsewhere().unwrap_or_default() {
+            ui.add_space(6.0);
+            let text = egui::RichText::new(waiting_notice(&server, count))
+                .size(12.0)
+                .color(theme::WARN);
+            ui.add(egui::Label::new(text).wrap());
+        }
         if let Some(version) = &self.update_available {
             ui.add_space(6.0);
             ui.add(
@@ -1422,6 +1453,7 @@ impl Worker {
         };
         let url = &config.server_url;
         self.store.set_account(config.account.as_deref());
+        self.store.set_server(Some(&config.server()));
         let mut refused = false;
         for entry in self.store.unsynced().map_err(local)? {
             if api::upload_entry(url, &token, &entry)? {
@@ -1452,6 +1484,15 @@ impl Worker {
             Some((_, at)) if at > now => (at - now).min(WORK_EVERY),
             _ => WORK_EVERY,
         }
+    }
+}
+
+/// Says that time tracked on another server is still on this computer (Q183).
+fn waiting_notice(server: &str, count: i64) -> String {
+    if count == 1 {
+        format!("1 time entry waits for {server}. Log in there to upload it.")
+    } else {
+        format!("{count} time entries wait for {server}. Log in there to upload them.")
     }
 }
 
