@@ -248,8 +248,21 @@ mod tests {
         assert!(from_setup(&app));
     }
 
+    #[test]
+    fn the_marker_in_the_bundle_tells_it_came_from_the_mac_image() {
+        let dir = std::env::temp_dir().join(format!("hivetime-dmg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let contents = dir.join("hivetime.app").join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::create_dir_all(contents.join("Resources")).unwrap();
+        let app = contents.join("MacOS").join("hivetime");
+        assert!(!from_setup(&app));
+        std::fs::write(contents.join("Resources").join("from-dmg"), "").unwrap();
+        assert!(from_setup(&app));
+    }
+
     /// Serves one HTTP answer on this computer and gives the address of the repo it plays.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn serve_once(answer: String) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -263,9 +276,9 @@ mod tests {
         format!("http://{address}/hivetime.git")
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn without_git_the_tags_come_through_the_curl_of_windows() {
+    fn without_git_the_tags_come_through_the_curl_of_the_system() {
         let size = REFS.len();
         let repo = serve_once(format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{REFS}"
@@ -274,7 +287,7 @@ mod tests {
         assert_eq!(found, tags(&["v0.1.0", "v0.2.0", "v0.3.0-rc1"]));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn an_error_page_through_curl_is_an_error() {
         let repo = serve_once(
