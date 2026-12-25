@@ -21,3 +21,6 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 - Screenshot uploads no longer answer 500 on a server run without Docker: files now go to `screenshots/` beside the SQLite file. Docker keeps `/data/screenshots`. A server outside Docker that did use `/data/screenshots` must set `SCREENSHOTS_DIR` to it.
 - A refused request no longer repeats what was sent: a too short password came back in the 422 answer of the login and members routes.
 - README: the local setup builds the web Dashboard, which answered 503 before, and lists the first steps after setup.
+- Deleting a screenshot whose 10-minute block lies outside its time entry, because the entry was trimmed later, removes only the screenshot. It used to make the entry longer.
+- Screenshot files get a random name that is never reused, so deleting one can no longer remove the file of a new upload. Files stored before keep their old name. Needs `alembic upgrade head`, which the Docker image runs at start.
+- A screenshot upload that fails to save leaves no file behind.
