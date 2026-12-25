@@ -2394,6 +2394,93 @@ mod tests {
         assert_eq!(seconds, [100]);
     }
 
+    /// Active seconds per block of every waiting entry, oldest entry first.
+    fn activity_of_all(app: &App) -> Vec<Vec<i64>> {
+        let entries = stored(app).unsynced().unwrap();
+        entries
+            .into_iter()
+            .map(|entry| {
+                let blocks = entry.activity.unwrap().into_iter();
+                blocks.map(|block| block.active_seconds).collect()
+            })
+            .collect()
+    }
+
+    /// An app started on task 11 at `start` with the idle question open about seconds 100 to 400 after it.
+    fn asked(name: &str, start: i64) -> App {
+        let mut app = app(name, Some("tok-123"));
+        app.enable_activity(start);
+        app.task = Some(11);
+        app.start_timer(start);
+        app.on_idle(IdleEvent::Idle(start + 100));
+        app.on_idle(IdleEvent::Resumed(start + 400));
+        assert!(app.idle_prompt.is_some());
+        app
+    }
+
+    #[test]
+    fn stopping_with_the_question_open_keeps_the_idle_time() {
+        let mut app = asked("asked-stop", 1_000);
+        app.stop_timer(1_500);
+        assert_eq!(app.idle_prompt, None);
+        assert_eq!(stored(&app).entries().unwrap()[0].stopped_at, Some(1_500));
+        // 1000 to 1100 in the 600 block, 1400 to 1500 in the 1200 block.
+        assert_eq!(activity_of_all(&app), [[100, 100]]);
+    }
+
+    #[test]
+    fn a_late_drop_and_stop_leaves_the_next_entry_alone() {
+        let mut app = asked("asked-switch", 1_000);
+        app.start_task(12, 1_500);
+        assert_eq!(app.idle_prompt, None);
+        app.answer_idle(IdleAnswer::DropAndStop, 5_100);
+        let stops: Vec<_> = stored(&app)
+            .entries()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry.task_id, entry.stopped_at))
+            .collect();
+        assert_eq!(stops, [(11, Some(1_500)), (12, None)]);
+        assert_eq!(app.running.as_ref().map(|r| r.task_id), Some(12));
+        assert_eq!(activity_of_all(&app), [[100, 100]]);
+    }
+
+    #[test]
+    fn a_late_keep_gives_the_next_entry_only_its_own_activity() {
+        let mut app = asked("asked-late-keep", 1_000);
+        app.stop_timer(1_500);
+        app.start_task(12, 1_900);
+        app.answer_idle(IdleAnswer::Keep, 1_950);
+        app.stop_timer(2_000);
+        assert_eq!(activity_of_all(&app), [vec![100, 100], vec![100]]);
+    }
+
+    /// Checks that the entry of `asked` ran on to its stop and has the input from both sides of the break.
+    fn assert_idle_time_kept(app: &App, start: i64) {
+        assert_eq!(app.idle_prompt, None);
+        assert_eq!(app.running, None);
+        let stopped = stored(app).entries().unwrap()[0].stopped_at.unwrap();
+        assert!(stopped >= start + 1_800);
+        let active: i64 = activity_of_all(app)[0].iter().sum();
+        assert_eq!(active, 100 + stopped - (start + 400));
+    }
+
+    #[test]
+    fn log_out_with_the_question_open_keeps_the_idle_time() {
+        let start = now() - 1_800;
+        let mut app = asked("asked-log-out", start);
+        app.log_out();
+        assert_idle_time_kept(&app, start);
+    }
+
+    #[test]
+    fn quitting_with_the_question_open_keeps_the_idle_time() {
+        let start = now() - 1_800;
+        let mut app = asked("asked-quit", start);
+        eframe::App::on_exit(&mut app, None);
+        assert_idle_time_kept(&app, start);
+    }
+
     #[test]
     fn without_an_idle_source_no_activity_is_claimed() {
         let mut app = tracking("activity-none");

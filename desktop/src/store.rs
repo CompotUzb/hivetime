@@ -836,6 +836,25 @@ mod tests {
     }
 
     #[test]
+    fn blocks_that_do_not_overlap_their_entry_are_not_uploaded() {
+        let mut store = Store::open(&db_path("active-outside")).unwrap();
+        store.set_tracks_activity(true);
+        store.start(11, 1_200).unwrap();
+        // The 600 block ends as the entry starts and the 1800 block starts as it stops: the server refuses both.
+        for block in [600, 1_200, 1_800] {
+            store.add_active(block, 30).unwrap();
+        }
+        store.stop(1_800).unwrap();
+        assert_eq!(
+            store.unsynced().unwrap()[0].activity,
+            Some(vec![ActivityBlock {
+                block_start: "1970-01-01T00:20:00Z".into(),
+                active_seconds: 30
+            }])
+        );
+    }
+
+    #[test]
     fn an_entry_tracked_without_an_idle_source_has_no_activity_data() {
         let store = tracked("no-activity", &[1_000]);
         // Nothing marked this store as having an idle source.
