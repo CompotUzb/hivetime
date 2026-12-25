@@ -2550,6 +2550,94 @@ mod tests {
         assert_idle_time_kept(&app, start);
     }
 
+    /// An app that died 2 hours after its timer started at `start`, with input in its first 700 seconds, started again.
+    fn after_a_crash(name: &str, start: i64) -> App {
+        let mut app = app(name, Some("tok-123"));
+        app.enable_activity(start);
+        app.task = Some(11);
+        app.start_timer(start);
+        app.flush_activity(start + 700);
+        let mut app = restarted(app);
+        app.enable_activity(now());
+        app
+    }
+
+    #[test]
+    fn a_crash_asks_about_the_time_the_app_was_down() {
+        let start = now() - 7_200;
+        let app = after_a_crash("gap-asks", start);
+        let prompt = app.idle_prompt.expect("no question after a crash");
+        assert_eq!(prompt.entry_started_at, start);
+        assert_eq!(prompt.since, start + 700);
+        assert!((0..60).contains(&(prompt.back - start - 7_200)));
+        assert_eq!(app.running.as_ref().map(|r| r.started_at), Some(start));
+    }
+
+    #[test]
+    fn a_quick_restart_after_a_crash_asks_nothing() {
+        let app = tracking("gap-short");
+        app.store.beat(now() - 60).unwrap();
+        let app = restarted(app);
+        assert_eq!(app.idle_prompt, None);
+        assert_eq!(app.running.as_ref().map(|r| r.started_at), Some(1_000));
+    }
+
+    #[test]
+    fn a_crash_with_no_heartbeat_saved_asks_nothing() {
+        let app = tracking("gap-old-database");
+        rusqlite::Connection::open(db_path(&app))
+            .unwrap()
+            .execute("UPDATE time_entries SET heartbeat_at = NULL", [])
+            .unwrap();
+        let app = restarted(app);
+        assert_eq!(app.idle_prompt, None);
+        assert_eq!(app.running.as_ref().map(|r| r.started_at), Some(1_000));
+    }
+
+    #[test]
+    fn a_clean_quit_leaves_nothing_to_ask() {
+        let mut app = tracking("gap-quit");
+        eframe::App::on_exit(&mut app, None);
+        let app = restarted(app);
+        assert_eq!(app.idle_prompt, None);
+        assert_eq!(app.running, None);
+    }
+
+    #[test]
+    fn dropping_the_gap_keeps_the_activity_before_the_crash() {
+        let start = now() - 7_200;
+        let mut app = after_a_crash("gap-drop", start);
+        app.answer_idle(IdleAnswer::DropAndStop, now());
+        assert_eq!(app.running, None);
+        let stopped = stored(&app).entries().unwrap()[0].stopped_at;
+        assert_eq!(stopped, Some(start + 700));
+        assert_eq!(activity_of_all(&app)[0].iter().sum::<i64>(), 700);
+    }
+
+    #[test]
+    fn dropping_the_gap_and_going_on_starts_a_new_entry_at_the_restart() {
+        let start = now() - 7_200;
+        let mut app = after_a_crash("gap-continue", start);
+        let back = app.idle_prompt.unwrap().back;
+        app.answer_idle(IdleAnswer::DropAndContinue, back + 400);
+        let entries = stored(&app).entries().unwrap();
+        assert_eq!(entries[0].stopped_at, Some(start + 700));
+        assert_eq!((entries[1].started_at, entries[1].stopped_at), (back, None));
+        // A crash right after a late answer must not ask about the time before it.
+        assert_eq!(stored(&app).last_beat().unwrap(), Some(back + 400));
+    }
+
+    #[test]
+    fn stopping_with_the_gap_unanswered_keeps_it() {
+        let start = now() - 7_200;
+        let mut app = after_a_crash("gap-unanswered", start);
+        app.stop_timer(start + 7_300);
+        assert_eq!(app.idle_prompt, None);
+        let entries = stored(&app).entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].stopped_at, Some(start + 7_300));
+    }
+
     #[test]
     fn without_an_idle_source_no_activity_is_claimed() {
         let mut app = tracking("activity-none");
@@ -2966,6 +3054,25 @@ mod tests {
             panic!("expected the screenshot to wait");
         };
         assert!(shot.path.exists());
+    }
+
+    #[test]
+    fn the_worker_saves_a_heartbeat_about_once_a_minute() {
+        let app = tracking("worker-beat");
+        let mut worker = worker(&app);
+        for (second, saved) in [(1_005, 1_005), (1_050, 1_005), (1_065, 1_065)] {
+            assert_eq!(worker.beat(second), Ok(()));
+            assert_eq!(stored(&app).last_beat().unwrap(), Some(saved), "{second}");
+        }
+    }
+
+    #[test]
+    fn a_screenshot_is_never_newer_than_the_heartbeat() {
+        // An entry cut at an older heartbeat would leave it outside, and the server refuses it.
+        let app = tracking("shot-beat");
+        let mut worker = worker(&app);
+        let taken = shot_seconds(&mut worker, 1_000, 1_200, Some(b"fake-jpeg"));
+        assert_eq!(stored(&app).last_beat().unwrap(), Some(taken[0]));
     }
 
     #[test]

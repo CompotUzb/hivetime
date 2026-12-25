@@ -860,6 +860,52 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_starts_with_a_heartbeat_and_later_ones_only_move_it_forward() {
+        let store = Store::open(&db_path("beat")).unwrap();
+        store.start(11, 1_000).unwrap();
+        assert_eq!(store.last_beat().unwrap(), Some(1_000));
+        store.beat(1_060).unwrap();
+        // The window may hand in an older moment than the worker already saved.
+        store.beat(1_030).unwrap();
+        assert_eq!(store.last_beat().unwrap(), Some(1_060));
+    }
+
+    #[test]
+    fn there_is_no_heartbeat_without_a_running_entry() {
+        let store = tracked("beat-stopped", &[1_000]);
+        store.beat(2_000).unwrap();
+        assert_eq!(store.last_beat().unwrap(), None);
+    }
+
+    #[test]
+    fn a_database_from_before_heartbeats_keeps_its_running_entry() {
+        let path = db_path("before-heartbeats");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // The table as the screenshots release left it: user_version 4, no heartbeat column.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE time_entries (
+                     client_id TEXT PRIMARY KEY,
+                     task_id INTEGER NOT NULL,
+                     started_at INTEGER NOT NULL,
+                     stopped_at INTEGER,
+                     synced INTEGER NOT NULL DEFAULT 0,
+                     account TEXT,
+                     activity_known INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO time_entries (client_id, task_id, started_at) VALUES ('a', 11, 1000);
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.running().unwrap().map(|r| r.started_at), Some(1_000));
+        assert_eq!(store.last_beat().unwrap(), None);
+        store.beat(2_000).unwrap();
+        assert_eq!(store.last_beat().unwrap(), Some(2_000));
+    }
+
+    #[test]
     fn an_entry_tracked_without_an_idle_source_has_no_activity_data() {
         let store = tracked("no-activity", &[1_000]);
         // Nothing marked this store as having an idle source.
