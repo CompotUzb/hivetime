@@ -4,6 +4,7 @@ import {
   SidebarIcon,
   SignOut,
   SquaresFour,
+  UsersThree,
 } from "@phosphor-icons/react"
 
 import { Button } from "@/components/ui/button"
@@ -24,16 +25,16 @@ import {
 } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Data } from "@/lib/dashboard"
+import { pagesFor, type Page } from "@/lib/pages"
 import logo from "@/logo.png"
 
 type Me = Data["me"]
 
-const PAGES = [
-  { name: "Dashboard", href: "/dashboard", Icon: SquaresFour },
-  { name: "Projects", href: "/dashboard/projects", Icon: Folders },
-] as const
-
-type Page = (typeof PAGES)[number]["name"]
+const ICONS = {
+  Dashboard: SquaresFour,
+  Projects: Folders,
+  Members: UsersThree,
+} satisfies Record<Page, unknown>
 
 function AppSidebar({ me, page }: { me: Me; page: Page }) {
   const { state, isMobile, toggleSidebar } = useSidebar()
@@ -73,26 +74,29 @@ function AppSidebar({ me, page }: { me: Me; page: Page }) {
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          {/* Time and Members join here as each page ships (Q160). */}
+          {/* Time joins here when its page ships (Q160). */}
           <nav aria-label="Pages">
             <SidebarMenu>
-              {PAGES.map(({ name, href, Icon }) => (
-                <SidebarMenuItem key={name}>
-                  <SidebarMenuButton
-                    isActive={name === page}
-                    tooltip={name}
-                    render={
-                      <a
-                        href={href}
-                        aria-current={name === page ? "page" : undefined}
-                      />
-                    }
-                  >
-                    <Icon className={name === page ? "text-primary" : ""} />
-                    <span>{name}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+              {pagesFor(me.role).map(({ name, href }) => {
+                const Icon = ICONS[name]
+                return (
+                  <SidebarMenuItem key={name}>
+                    <SidebarMenuButton
+                      isActive={name === page}
+                      tooltip={name}
+                      render={
+                        <a
+                          href={href}
+                          aria-current={name === page ? "page" : undefined}
+                        />
+                      }
+                    >
+                      <Icon className={name === page ? "text-primary" : ""} />
+                      <span>{name}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )
+              })}
             </SidebarMenu>
           </nav>
         </SidebarGroup>

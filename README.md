@@ -41,9 +41,9 @@ docker compose up --build                       # same in Docker (builds the das
 First steps once it runs:
 
 1. Open http://127.0.0.1:8300/ and log in as the Owner.
-2. Projects and tasks have no web page yet, so add them at http://127.0.0.1:8300/docs: send `POST /api/auth/login`, paste the `token` it returns under **Authorize**, then send `POST /api/projects` and `POST /api/projects/{project_id}/tasks`. `POST /api/members` adds a Member.
+2. Create a project and its tasks on the Projects page, and add people on the Members page. The same is possible through the API at http://127.0.0.1:8300/docs.
 3. Point the desktop app at this server: put `{"server_url": "http://127.0.0.1:8300"}` in `~/.config/hivetime/config.json`, start the app and log in.
 
-Settings are in `server/.env.example`. Screenshots are kept in `screenshots/` beside the SQLite file unless `SCREENSHOTS_DIR` says otherwise. There is no sign-up: the Owner adds Members (`POST /api/members`) and removes them (`DELETE /api/members/{id}`), which ends their login but keeps their hours.
+Settings are in `server/.env.example`. Screenshots are kept in `screenshots/` beside the SQLite file unless `SCREENSHOTS_DIR` says otherwise. There is no sign-up: the Owner adds and removes Members on the Members page (or with `POST /api/members` and `DELETE /api/members/{id}`). Removing ends their login but keeps their hours.
 
 In Docker: `docker compose exec server python -m app.cli create-owner --email ... --organization ...`.

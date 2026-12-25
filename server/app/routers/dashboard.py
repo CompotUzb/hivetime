@@ -132,6 +132,7 @@ def screenshot_image(
 
 @router.get("/dashboard")
 @router.get("/dashboard/projects")
+@router.get("/dashboard/members")
 def dashboard_page(user: User = Depends(dashboard_user)) -> Response:
     """Serve the React web app, which picks its page from the address.
 

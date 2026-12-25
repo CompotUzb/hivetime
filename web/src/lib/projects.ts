@@ -17,10 +17,6 @@ export type Project = {
 
 export type ProjectsData = { me: Data["me"]; projects: Project[] }
 
-export function isProjectsPage(pathname: string): boolean {
-  return pathname.replace(/\/$/, "") === "/dashboard/projects"
-}
-
 // The server's own rule, checked first so the message shows without a round trip.
 export function nameError(name: string): string | null {
   const length = [...name.trim()].length
@@ -55,8 +51,18 @@ export function withTask(projects: Project[], saved: Task): Project[] {
 
 const FAILED = "Could not save. Try again."
 
+// Carries the status, so a page can explain a refusal in its own words.
+export class RequestError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 export async function request<T>(
-  method: "GET" | "POST" | "PATCH",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   body?: object
 ): Promise<T> {
@@ -74,8 +80,12 @@ export async function request<T>(
     window.location.href = "/login"
     throw new Error("Log in again.")
   }
+  if (res.status === 204) return null as T
   const answer = await res.json().catch(() => null)
   if (!res.ok || answer === null)
-    throw new Error(typeof answer?.detail === "string" ? answer.detail : FAILED)
+    throw new RequestError(
+      typeof answer?.detail === "string" ? answer.detail : FAILED,
+      res.status
+    )
   return answer as T
 }
