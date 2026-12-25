@@ -6,6 +6,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 
 ### Added
 
+- Choose the server on the login card: a small link shows the current address and opens a field for your own server (Q177).
 - Update notice: the desktop app checks for a newer `vX.Y.Z` release at start and every 6 hours, and shows a notification plus a line with the update command (Q172).
 - The desktop app runs on Windows and macOS as well as Linux: idle time, activity %, screenshots and notifications on each (Q167, Q168). `hivetime.ps1` installs it on Windows; `hivetime.sh` also installs it on macOS as `~/Applications/hivetime.app` (Q170). CI checks all three systems (Q171).
 - Desktop app (Rust, egui): log in, pick a project and task, track time with Start and Stop, offline-first upload of time entries.
@@ -17,5 +18,6 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 
 ### Fixed
 
+- The typed task name stays in the field when creating the task fails, and a name over 100 characters is explained.
 - The idle question closes when its time entry ends (Start, Stop, Log out or Quit) and keeps the idle time. A late answer no longer cuts the next entry to 1 second or gives it activity from before its start (Q173).
 - Time entries the server refused because of an activity block outside them now upload (Q173).

@@ -7,10 +7,14 @@ cargo run --release   # run the app
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-- The login screen has a Server URL field. The default is the tailnet address `http://100.100.2.30:8300`.
-- After a login the server URL and the token are saved to `config.json` in the user config folder: `~/.config/hivetime` on Linux (mode 600), `~/Library/Application Support/hivetime` on macOS, `%APPDATA%\hivetime` on Windows. Log out removes the token.
+- The login card shows the server under the Log in button. Click it to type the address of your own server, like `http://192.168.1.10:8300` (Q177). The default is the tailnet address `http://100.100.2.30:8300`.
+- A login that works saves the server address and the token to the config file. Log out removes the token and keeps the address. The file is:
+  - Linux: `~/.config/hivetime/config.json` (mode 600)
+  - macOS: `~/Library/Application Support/hivetime/config.json`
+  - Windows: `%APPDATA%\hivetime\config.json`
+- Upload everything before you change servers: time entries still waiting on the computer belong to an email, not to a server, so they would go to the new server if you use the same email there.
 - On start a stored token is checked with `GET /api/auth/me`. If the server rejects it the app asks for a login again; if the server is unreachable the token is kept.
-- Plain `http` only for now, an `https` URL gives an error (see the ureq line in `Cargo.toml`).
+- Plain `http` only for now, the login card refuses an `https` address (see the ureq line in `Cargo.toml`).
 
 ## Update notice
 

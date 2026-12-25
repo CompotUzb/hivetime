@@ -9,6 +9,9 @@ use ureq::http;
 // Long enough for a slow tailnet link, short enough that the login screen does not look hung.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The longest task name the server takes, in characters.
+const TASK_NAME_MAX: usize = 100;
+
 /// What a user may do in their organization.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -198,6 +201,16 @@ pub fn create_task(
     let sent = request
         .header("Authorization", format!("Bearer {token}"))
         .send_json(serde_json::json!({"name": name}));
+    if let Ok(response) = &sent
+        && response.status().as_u16() == 422
+    {
+        let length = name.chars().count();
+        return Err(ApiError::Other(if length > TASK_NAME_MAX {
+            format!("The task name has {length} characters, the most is {TASK_NAME_MAX}")
+        } else {
+            "The server did not accept this task name".into()
+        }));
+    }
     read(server_url, sent)
 }
 

@@ -55,6 +55,10 @@ struct App {
     config: Config,
     config_path: PathBuf,
     store: Store,
+    /// Address in the login card's Server field; it becomes the config's at a login (Q177).
+    server: String,
+    /// The Server field is open instead of the link.
+    server_open: bool,
     email: String,
     password: String,
     message: String,
@@ -100,6 +104,8 @@ impl App {
         let running = store.running()?;
         let timer_on = Arc::new(AtomicBool::new(running.is_some()));
         Ok(Self {
+            server: config.server_url.clone(),
+            server_open: false,
             config,
             config_path,
             email: String::new(),
@@ -280,7 +286,7 @@ impl App {
         let Some(project_id) = self.project.filter(|_| !name.is_empty()) else {
             return;
         };
-        self.new_task.clear();
+        self.message.clear();
         self.request_as_user(ctx, move |url, token| {
             Reply::TaskCreated(project_id, api::create_task(url, token, project_id, &name))
         });
@@ -321,7 +327,17 @@ impl App {
 
     fn log_in(&mut self, ctx: &egui::Context) {
         self.message.clear();
-        let url = self.config.server_url.clone();
+        let url = match config::server_address(&self.server) {
+            Ok(url) => url,
+            Err(e) => {
+                self.message = e;
+                self.server_open = true;
+                return;
+            }
+        };
+        self.server = url.clone();
+        // Only a login that works writes it to the config file.
+        self.config.server_url = url.clone();
         let email = self.email.clone();
         let password = std::mem::take(&mut self.password);
         self.request(ctx, move || {
@@ -403,6 +419,10 @@ impl App {
             }
             Reply::TaskCreated(project_id, Ok(task)) => {
                 let task_id = task.id;
+                // Another name may have been typed while this one was on its way.
+                if self.new_task.trim() == task.name {
+                    self.new_task.clear();
+                }
                 if let Some(project) = self.projects.iter_mut().find(|p| p.id == project_id) {
                     project.tasks.push(task);
                 }
@@ -440,7 +460,7 @@ impl App {
         }
     }
 
-    /// The login card: logo, email, password and one Log in button; the server URL stays in the config file.
+    /// The login card: logo, email, password and one Log in button and the server link.
     fn login_form(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let busy = self.pending.is_some();
         // Loaded outside memory_mut: load_texture takes the same context lock and would deadlock.
@@ -499,7 +519,27 @@ impl App {
                     filled_button(label, 44.0).min_size(egui::vec2(ui.available_width(), 44.0));
                 // A button's text follows the layout's alignment; centred here.
                 let clicked = ui.vertical_centered(|ui| ui.add(button).clicked()).inner;
-                if clicked || enter {
+                let mut opened = false;
+                if !self.server_open {
+                    let text = egui::RichText::new(format!("Server: {}", self.server))
+                        .size(12.0)
+                        .color(theme::MUTED);
+                    let link = egui::Button::new(text).frame(false).truncate();
+                    opened = ui.vertical_centered(|ui| ui.add(link).clicked()).inner;
+                    self.server_open = opened;
+                }
+                let mut server_enter = false;
+                if self.server_open {
+                    ui.add_space(8.0);
+                    let hint = "http://192.168.1.10:8300";
+                    let server = field(ui, "Server", &mut self.server, hint, false);
+                    if opened {
+                        server.request_focus();
+                    }
+                    server_enter = server.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                }
+                if clicked || enter || server_enter {
                     self.log_in(ctx);
                 }
             });

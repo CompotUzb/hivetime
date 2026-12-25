@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use ureq::http::Uri;
 
 /// What the app remembers between runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +57,30 @@ impl Config {
         file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
         file.sync_all()?;
         fs::rename(&temp, path)
+    }
+}
+
+/// The typed server address without spaces around it or slashes at its end, or why it cannot be used (Q177).
+pub fn server_address(typed: &str) -> Result<String, String> {
+    const EXAMPLE: &str = "http://192.168.1.10:8300";
+    let address = typed.trim().trim_end_matches('/');
+    let uri = address.parse::<Uri>().ok();
+    match uri.as_ref().and_then(Uri::scheme_str) {
+        // ureq is built without TLS, see Cargo.toml.
+        Some("https") => Err(format!(
+            "This app cannot use https yet. Enter an http:// address, like {EXAMPLE}"
+        )),
+        // API paths are added to the end, so a query or fragment would swallow them.
+        Some("http")
+            if !address.contains(['?', '#'])
+                && uri
+                    .as_ref()
+                    .and_then(Uri::host)
+                    .is_some_and(|h| !h.is_empty()) =>
+        {
+            Ok(address.into())
+        }
+        _ => Err(format!("The server address must look like {EXAMPLE}")),
     }
 }
 
