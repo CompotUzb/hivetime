@@ -31,6 +31,9 @@ const SYNC_EVERY: i64 = 60;
 /// Seconds between two rounds of the worker, at most.
 const WORK_EVERY: i64 = 15;
 
+/// Seconds between two heartbeats of the running entry (Q178).
+const BEAT_EVERY: i64 = 60;
+
 /// What a background API call sends back to the window.
 enum Reply {
     Login(Result<String, ApiError>),
@@ -100,8 +103,18 @@ impl App {
         let mut store = Store::open(&store_path)?;
         let config = Config::load(&config_path);
         store.set_account(config.account.as_deref());
-        // shortcut: an entry left running by a crash goes on and counts the time the app was down; sleep is covered by the idle prompt.
         let running = store.running()?;
+        // An entry still running here was left by a crash: ask about the time since the last heartbeat (Q178).
+        let back = now();
+        let idle_prompt = running
+            .as_ref()
+            .zip(store.last_beat()?)
+            .filter(|(_, since)| back - since >= IDLE_LIMIT)
+            .map(|(running, since)| IdlePrompt {
+                entry_started_at: running.started_at,
+                since,
+                back,
+            });
         let timer_on = Arc::new(AtomicBool::new(running.is_some()));
         Ok(Self {
             server: config.server_url.clone(),
@@ -122,7 +135,7 @@ impl App {
             meter: None,
             idle_events: None,
             worker_messages: None,
-            idle_prompt: None,
+            idle_prompt,
             flush_at: 0,
             timer_on,
             search: String::new(),
@@ -162,6 +175,10 @@ impl App {
         let Some(meter) = self.meter.as_mut() else {
             return;
         };
+        // Saved first: an entry cut at an older heartbeat would lose the seconds written below.
+        if let Err(e) = self.store.beat(now) {
+            self.message = format!("Could not save the time entry: {e}");
+        }
         for (from, to) in meter.take(now) {
             for (block, seconds) in activity::split(from, to) {
                 if let Err(e) = self.store.add_active(block, seconds) {
@@ -214,7 +231,8 @@ impl App {
             (IdleAnswer::Keep, _) | (_, None) => Ok(()),
             (IdleAnswer::DropAndContinue, Some(task)) => self.store.stop(since).and_then(|()| {
                 self.running = Some(self.store.start(task, back)?);
-                Ok(())
+                // The answer may come long after `back`, and the app was alive all that time.
+                self.store.beat(now)
             }),
             (IdleAnswer::DropAndStop, Some(_)) => self.store.stop(since).map(|()| {
                 self.running = None;
@@ -1338,6 +1356,8 @@ struct Worker {
     store: Store,
     /// The block the next screenshot is planned for and its moment (Q102).
     next_shot: Option<(i64, i64)>,
+    /// Unix second the next heartbeat is due at.
+    beat_at: i64,
 }
 
 impl Worker {
@@ -1346,7 +1366,17 @@ impl Worker {
             config_path,
             store: Store::open(store_path)?,
             next_shot: None,
+            beat_at: 0,
         })
+    }
+
+    /// Saves a heartbeat when one is due, so a crash is noticed at the next start (Q178).
+    fn beat(&mut self, now: i64) -> Result<(), ApiError> {
+        if now >= self.beat_at {
+            self.store.beat(now).map_err(local)?;
+            self.beat_at = now + BEAT_EVERY;
+        }
+        Ok(())
     }
 
     /// Whether a screenshot is due: once per 10-minute block, at a random moment of its tracked part (Q102).
@@ -1378,6 +1408,8 @@ impl Worker {
         let Some(jpeg) = self.shot_due(now).then(capture).flatten() else {
             return Ok(false);
         };
+        // An entry cut at an older heartbeat would leave this screenshot outside, and the server refuses it.
+        self.store.beat(now).map_err(local)?;
         self.store.add_screenshot(now, &jpeg).map_err(local)
     }
 
@@ -1652,11 +1684,12 @@ fn main() -> eframe::Result {
             let ctx = cc.egui_ctx.clone();
             thread::spawn(move || {
                 loop {
+                    let beat = worker.beat(now());
                     let shot = worker.shoot(now(), screenshot::capture);
                     if shot == Ok(true) {
                         screenshot::notify();
                     }
-                    for result in [shot.map(|_| ()), worker.upload()] {
+                    for result in [beat, shot.map(|_| ()), worker.upload()] {
                         // A rejected token is left to the window's own check: acting here could log out a newer login.
                         if let Err(ApiError::Other(e)) = result {
                             let _ = sender.send(e);

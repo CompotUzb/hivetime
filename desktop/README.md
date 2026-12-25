@@ -26,7 +26,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 - The projects and tasks come from `GET /api/projects` each time the server accepts the token, and are cached, so they can be picked with no network. Archived ones are not offered.
 - Start saves a time entry to the local SQLite database `hivetime.db` (`~/.local/share/hivetime` on Linux, beside the config on macOS and Windows) with a new UUID as its `client_id`. Stop, Log out and closing the window end it.
 - Times are Unix seconds. A stop is always at least one second after the start, because the server refuses an entry that does not stop after it starts.
-- If the app dies without closing (crash, power loss), the time entry is still running at the next start and includes the time the app was down.
+- While the timer runs the app saves a heartbeat about once a minute. If it dies without closing (crash, power cut), the time entry is still running at the next start, and when the last heartbeat is 5 minutes old or more the app asks what to do with the time since then: Keep, Drop and continue, or Drop and stop (Q178). No answer keeps it. A shorter gap counts as tracked time.
 
 ## Sync
 

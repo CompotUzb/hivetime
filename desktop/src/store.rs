@@ -116,12 +116,43 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        // An entry already running then has no heartbeat, so its next start has nothing to ask about.
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 4 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE time_entries ADD COLUMN heartbeat_at INTEGER;
+                 PRAGMA user_version = 5;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self {
             conn,
             account: None,
             tracks_activity: false,
             shots_dir: path.with_file_name("screenshots"),
         })
+    }
+
+    /// Records that the app was alive at `now` on the running entry; nothing when none runs (Q178).
+    pub fn beat(&self, now: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE time_entries SET heartbeat_at = max(coalesce(heartbeat_at, 0), ?1)
+             WHERE stopped_at IS NULL",
+            [now],
+        )?;
+        Ok(())
+    }
+
+    /// When the app was last known to be alive on the running entry; None when nothing was saved.
+    pub fn last_beat(&self) -> rusqlite::Result<Option<i64>> {
+        self.conn
+            .query_row(
+                "SELECT heartbeat_at FROM time_entries WHERE stopped_at IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
     }
 
     /// Marks new entries as measured by an idle source, or not.
@@ -233,8 +264,8 @@ impl Store {
     pub fn start(&self, task_id: i64, now: i64) -> rusqlite::Result<Running> {
         self.stop(now)?;
         self.conn.execute(
-            "INSERT INTO time_entries (client_id, task_id, started_at, account, activity_known)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO time_entries (client_id, task_id, started_at, account, activity_known, heartbeat_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?3)",
             (
                 Uuid::new_v4().to_string(),
                 task_id,

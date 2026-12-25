@@ -18,6 +18,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 
 ### Fixed
 
+- After a crash or power cut the app no longer counts the time it was down as work without asking: when that was 5 minutes or more, the next start asks to keep or drop it (Q178).
 - The typed task name stays in the field when creating the task fails, and a name over 100 characters is explained.
 - The idle question closes when its time entry ends (Start, Stop, Log out or Quit) and keeps the idle time. A late answer no longer cuts the next entry to 1 second or gives it activity from before its start (Q173).
 - Time entries the server refused because of an activity block outside them now upload (Q173).
