@@ -17,3 +17,5 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 ### Fixed
 
 - Web Dashboard: a server error shows "The Dashboard could not load" instead of sending a logged-in person to the login page again and again.
+- Screenshot uploads no longer answer 500 on a server run without Docker: files now go to `screenshots/` beside the SQLite file. Docker keeps `/data/screenshots`. A server outside Docker that did use `/data/screenshots` must set `SCREENSHOTS_DIR` to it.
+- README: the local setup builds the web Dashboard, which answered 503 before, and lists the first steps after setup.
