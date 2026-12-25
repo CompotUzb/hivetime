@@ -182,17 +182,71 @@ mod tests {
     #[test]
     fn the_update_command_matches_the_installer_of_this_system() {
         if cfg!(windows) {
-            assert_eq!(command(), r".\hivetime.ps1 update");
+            assert_eq!(command(false), r".\hivetime.ps1 update");
         } else {
-            assert_eq!(command(), "./hivetime.sh update");
+            assert_eq!(command(false), "./hivetime.sh update");
         }
     }
 
     #[test]
+    fn an_app_from_the_setup_program_updates_with_the_next_one() {
+        assert!(command(true).contains(RELEASES_URL), "{}", command(true));
+        assert!(!command(true).contains("hivetime.ps1"));
+    }
+
+    #[test]
+    fn the_uninstaller_beside_the_app_tells_it_came_from_the_setup_program() {
+        let dir = std::env::temp_dir().join(format!("hivetime-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("hivetime.exe");
+        assert!(!from_setup(&app));
+        std::fs::write(dir.join("unins000.exe"), "").unwrap();
+        assert!(from_setup(&app));
+    }
+
+    /// Serves one HTTP answer on this computer and gives the address of the repo it plays.
+    #[cfg(windows)]
+    fn serve_once(answer: String) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(answer.as_bytes());
+        });
+        format!("http://{address}/hivetime.git")
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_git_the_tags_come_through_the_curl_of_windows() {
+        let size = REFS.len();
+        let repo = serve_once(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{REFS}"
+        ));
+        let found = fetch_tags_with_curl(&repo).unwrap();
+        assert_eq!(found, tags(&["v0.1.0", "v0.2.0", "v0.3.0-rc1"]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_error_page_through_curl_is_an_error() {
+        let repo = serve_once(
+            "HTTP/1.1 500 Oops\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        );
+        assert!(fetch_tags_with_curl(&repo).is_err());
+    }
+
+    #[test]
     fn the_notice_names_the_version_and_the_command() {
-        let text = notice("0.2.0");
-        assert!(text.contains("hivetime 0.2.0"), "{text}");
-        assert!(text.contains(command()), "{text}");
+        for setup in [false, true] {
+            let text = notice("0.2.0", setup);
+            assert!(text.contains("hivetime 0.2.0"), "{text}");
+            assert!(text.contains(&command(setup)), "{text}");
+        }
     }
 
     /// A local git repo with one commit and these tags; the last one is annotated.
