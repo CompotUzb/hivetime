@@ -1740,7 +1740,9 @@ mod tests {
 
     /// What the app has written to disk.
     fn stored(app: &App) -> Store {
-        Store::open(&db_path(app)).unwrap()
+        let mut store = Store::open(&db_path(app)).unwrap();
+        store.set_server(Some(&app.config.server()));
+        store
     }
 
     /// The app started again on the same files, without a clean exit before.
@@ -2003,11 +2005,24 @@ mod tests {
         Worker::new(app.config_path.clone(), &db_path(app)).unwrap()
     }
 
-    /// Points the app at a server answering every request with `status`; hands back the requests it got.
+    /// Puts a server answering every request with `status` in place of the app's; hands back the requests it got.
     fn serving(app: &mut App, status: &'static str) -> Arc<Mutex<Vec<String>>> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        app.config.server_url = format!("http://{}", listener.local_addr().unwrap());
+        let (url, seen) = listening(status);
+        // Stands in for the server the entries were tracked on, so they move along.
+        rusqlite::Connection::open(db_path(app))
+            .unwrap()
+            .execute("UPDATE time_entries SET server = ?1", [&url])
+            .unwrap();
+        app.store.set_server(Some(&url));
+        app.config.server_url = url;
         app.save();
+        seen
+    }
+
+    /// The address of a server answering every request with `status`, and the requests it got.
+    fn listening(status: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         thread::spawn(move || {
@@ -2038,7 +2053,195 @@ mod tests {
                 reader.into_inner().write_all(answer.as_bytes()).unwrap();
             }
         });
+        (url, seen)
+    }
+
+    /// Logs in as the same user at the server typed into the login card.
+    fn log_in_at(app: &mut App, typed: &str) {
+        let ctx = egui::Context::default();
+        app.server = typed.into();
+        app.log_in(&ctx);
+        assert!(app.pending.is_some(), "{}", app.message);
+        app.handle(&ctx, Reply::Login(Ok("tok-123".into())));
+        app.handle(&ctx, Reply::Me(Ok(user())));
+        app.pending = None;
+    }
+
+    /// The entries and screenshots among the requests a server got.
+    fn uploads(seen: &Mutex<Vec<String>>) -> Vec<String> {
+        let mut seen = seen.lock().unwrap().clone();
+        seen.retain(|line| line.ends_with("/time-entries") || line.ends_with("/screenshots"));
         seen
+    }
+
+    #[test]
+    fn entries_go_up_only_to_the_server_they_were_tracked_on() {
+        let (a, seen_a) = listening("201 Created");
+        let (b, seen_b) = listening("201 Created");
+        let mut app = app("two-servers", None);
+        log_in_at(&mut app, &a);
+        app.start_task(11, 1_000);
+        app.stop_timer(1_060);
+        app.log_out();
+        log_in_at(&mut app, &b);
+        assert_eq!(worker(&app).upload(), Ok(()));
+        assert_eq!(uploads(&seen_b), Vec::<String>::new());
+        assert_eq!(app.store.waiting_elsewhere().unwrap(), [(a.clone(), 1)]);
+        app.log_out();
+        // The slash and spaces do not make it another server.
+        log_in_at(&mut app, &format!(" {a}/ "));
+        assert_eq!(app.store.waiting_elsewhere().unwrap(), vec![]);
+        assert_eq!(worker(&app).upload(), Ok(()));
+        assert_eq!(uploads(&seen_a), ["POST /api/time-entries"]);
+    }
+
+    #[test]
+    fn a_screenshot_goes_up_only_to_the_server_of_its_entry() {
+        let (a, seen_a) = listening("201 Created");
+        let (b, seen_b) = listening("201 Created");
+        let mut app = app("two-servers-shot", None);
+        log_in_at(&mut app, &a);
+        app.start_task(11, 1_000);
+        shot_seconds(&mut worker(&app), 1_000, 1_200, Some(b"fake-jpeg"));
+        app.stop_timer(1_200);
+        // The entry made it to the server, its screenshot not yet.
+        let entry = app.store.unsynced().unwrap().remove(0).client_id;
+        app.store.mark_synced(&entry).unwrap();
+        app.log_out();
+        log_in_at(&mut app, &b);
+        assert_eq!(worker(&app).upload(), Ok(()));
+        assert_eq!(uploads(&seen_b), Vec::<String>::new());
+        assert_eq!(app.store.waiting_elsewhere().unwrap(), [(a.clone(), 1)]);
+        let files = || fs::read_dir(db_path(&app).with_file_name("screenshots")).unwrap();
+        assert_eq!(files().count(), 1);
+        app.log_out();
+        log_in_at(&mut app, &a);
+        assert_eq!(worker(&app).upload(), Ok(()));
+        assert_eq!(uploads(&seen_a), ["POST /api/screenshots"]);
+    }
+
+    /// The app started again after its config file was changed by `edit`, or lost when that gives None.
+    fn reconfigured(app: App, edit: impl FnOnce(Config) -> Option<Config>) -> App {
+        match edit(app.config.clone()) {
+            Some(config) => config.save(&app.config_path).unwrap(),
+            None => fs::remove_file(&app.config_path).unwrap(),
+        }
+        restarted(app)
+    }
+
+    fn at_server(url: &'static str) -> impl FnOnce(Config) -> Option<Config> {
+        move |config| {
+            Some(Config {
+                server_url: url.into(),
+                ..config
+            })
+        }
+    }
+
+    /// Makes the database look like one from before entries had a server.
+    fn forget_servers(app: &App) {
+        rusqlite::Connection::open(db_path(app))
+            .unwrap()
+            .execute_batch(
+                "UPDATE time_entries SET server = NULL; UPDATE projects_cache SET server = NULL;",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_trailing_slash_in_the_config_file_is_the_same_server() {
+        let app = tracked("config-slash", &[1_000]);
+        let app = reconfigured(app, at_server("http://127.0.0.1:9/"));
+        assert_eq!(app.store.unsynced().unwrap().len(), 1);
+        assert_eq!(app.store.waiting_elsewhere().unwrap(), vec![]);
+    }
+
+    #[test]
+    fn older_entries_belong_to_the_server_in_the_config() {
+        let app = tracked("adopt-config", &[1_000]);
+        forget_servers(&app);
+        let mut app = restarted(app);
+        app.log_out();
+        log_in_at(&mut app, "http://localhost:9");
+        assert_eq!(app.store.unsynced().unwrap(), vec![]);
+        let waiting = [("http://127.0.0.1:9".to_string(), 1)];
+        assert_eq!(app.store.waiting_elsewhere().unwrap(), waiting);
+    }
+
+    #[test]
+    fn older_entries_without_a_config_belong_to_the_next_login() {
+        let app = tracked("adopt-login", &[1_000]);
+        forget_servers(&app);
+        // The built-in default address is only a guess, so it does not claim them.
+        let mut app = reconfigured(app, |_| None);
+        log_in_at(&mut app, "http://localhost:9");
+        assert_eq!(app.store.unsynced().unwrap().len(), 1);
+        app.log_out();
+        log_in_at(&mut app, "http://127.0.0.1:9");
+        assert_eq!(app.store.unsynced().unwrap(), vec![]);
+    }
+
+    #[test]
+    fn projects_of_another_server_are_not_offered() {
+        let app = pulled(app("projects-elsewhere", Some("tok-123")));
+        let app = reconfigured(app, at_server("http://localhost:9"));
+        assert_eq!(app.projects, vec![]);
+        assert_eq!(app.task, None);
+    }
+
+    #[test]
+    fn projects_of_another_server_leave_the_window_at_a_login() {
+        let app = pulled(app("projects-login", Some("tok-123")));
+        let mut app = reconfigured(app, |config| {
+            Some(Config {
+                token: None,
+                ..config
+            })
+        });
+        assert_eq!(app.projects, projects());
+        log_in_at(&mut app, "http://localhost:9");
+        assert_eq!(app.projects, vec![]);
+    }
+
+    #[test]
+    fn a_login_at_another_server_stops_the_running_entry() {
+        let mut app = reconfigured(tracking("running-elsewhere"), |_| None);
+        assert!(app.running.is_some());
+        log_in_at(&mut app, "http://localhost:9");
+        assert_eq!(app.running, None);
+        assert!(!app.timer_on.load(Ordering::Relaxed));
+        let waiting = [("http://127.0.0.1:9".to_string(), 1)];
+        assert_eq!(app.store.waiting_elsewhere().unwrap(), waiting);
+    }
+
+    #[test]
+    fn a_login_at_the_same_server_leaves_the_running_entry() {
+        let mut app = reconfigured(tracking("running-same"), |_| None);
+        log_in_at(&mut app, "http://127.0.0.1:9/");
+        assert_eq!(app.running.as_ref().map(|r| r.started_at), Some(1_000));
+    }
+
+    #[test]
+    fn the_footer_says_which_server_entries_wait_for() {
+        let app = tracked("waiting-footer", &[1_000, 2_000]);
+        let mut app = reconfigured(app, at_server("http://localhost:9"));
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.account_footer(ui));
+        });
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        let notice = "2 time entries wait for http://127.0.0.1:9. Log in there to upload them.";
+        assert!(nodes.iter().any(|(_, node)| node.value() == Some(notice)));
+    }
+
+    #[test]
+    fn one_waiting_entry_is_not_called_entries() {
+        assert_eq!(
+            waiting_notice("http://a:8300", 1),
+            "1 time entry waits for http://a:8300. Log in there to upload it."
+        );
     }
 
     #[test]

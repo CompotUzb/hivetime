@@ -936,6 +936,96 @@ mod tests {
         assert_eq!(store.last_beat().unwrap(), Some(2_000));
     }
 
+    const A: &str = "http://a:8300";
+    const B: &str = "http://b:8300";
+
+    #[test]
+    fn a_database_from_before_servers_gives_its_rows_to_the_adopting_one() {
+        let path = db_path("before-servers");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // The tables as the heartbeat fix left them: user_version 5, no server columns.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE projects_cache (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     json TEXT NOT NULL
+                 );
+                 CREATE TABLE time_entries (
+                     client_id TEXT PRIMARY KEY,
+                     task_id INTEGER NOT NULL,
+                     started_at INTEGER NOT NULL,
+                     stopped_at INTEGER,
+                     synced INTEGER NOT NULL DEFAULT 0,
+                     account TEXT,
+                     activity_known INTEGER NOT NULL DEFAULT 0,
+                     heartbeat_at INTEGER
+                 );
+                 CREATE TABLE screenshots (
+                     client_id TEXT PRIMARY KEY,
+                     entry_client_id TEXT NOT NULL,
+                     taken_at INTEGER NOT NULL
+                 );
+                 INSERT INTO projects_cache VALUES (1, '[]');
+                 INSERT INTO time_entries (client_id, task_id, started_at, stopped_at)
+                 VALUES ('a', 11, 1000, 1060);
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+        let mut store = Store::open(&path).unwrap();
+        store.set_server(Some(A));
+        store.adopt().unwrap();
+        assert_eq!(store.unsynced().unwrap().len(), 1);
+        store.set_server(Some(B));
+        // A second server finds nothing left to adopt.
+        store.adopt().unwrap();
+        assert_eq!(store.unsynced().unwrap(), vec![]);
+        assert_eq!(store.waiting_elsewhere().unwrap(), [(A.to_string(), 1)]);
+    }
+
+    #[test]
+    fn time_on_another_server_does_not_count_for_the_same_task_id() {
+        let mut store = Store::open(&db_path("server-totals")).unwrap();
+        store.set_server(Some(A));
+        store.start(11, 1_000).unwrap();
+        store.stop(1_060).unwrap();
+        store.set_server(Some(B));
+        assert_eq!(store.seconds_by_task(0, 2_000).unwrap().get(&11), None);
+        store.set_server(Some(A));
+        assert_eq!(store.seconds_by_task(0, 2_000).unwrap()[&11], 60);
+    }
+
+    #[test]
+    fn cached_projects_belong_to_the_server_they_came_from() {
+        let mut store = Store::open(&db_path("server-projects")).unwrap();
+        store.set_server(Some(A));
+        store.save_projects(&sample()).unwrap();
+        store.set_server(Some(B));
+        assert_eq!(store.projects().unwrap(), vec![]);
+        store.set_server(Some(A));
+        assert_eq!(store.projects().unwrap(), sample());
+    }
+
+    #[test]
+    fn a_split_entry_keeps_its_server_and_account() {
+        let mut store = Store::open(&db_path("server-split")).unwrap();
+        store.set_server(Some(A));
+        store.set_account(Some("ada@example.com"));
+        store.start(11, 1_000).unwrap();
+        store.set_server(Some(B));
+        store.set_account(Some("bob@example.com"));
+        let running = store.split(1_100, 1_400).unwrap();
+        assert_eq!(
+            running.map(|r| (r.task_id, r.started_at)),
+            Some((11, 1_400))
+        );
+        store.stop(1_500).unwrap();
+        assert_eq!(store.waiting_elsewhere().unwrap(), [(A.to_string(), 2)]);
+        store.set_server(Some(A));
+        store.set_account(Some("ada@example.com"));
+        assert_eq!(store.unsynced().unwrap().len(), 2);
+    }
+
     #[test]
     fn an_entry_tracked_without_an_idle_source_has_no_activity_data() {
         let store = tracked("no-activity", &[1_000]);

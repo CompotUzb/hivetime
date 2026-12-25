@@ -180,6 +180,38 @@ mod tests {
     }
 
     #[test]
+    fn one_server_typed_in_two_ways_is_one_address() {
+        for typed in ["HTTP://Office.LAN/hive", "http://office.lan:80/hive/"] {
+            assert_eq!(
+                server_address(typed).as_deref(),
+                Ok("http://office.lan/hive"),
+                "{typed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_server_of_a_hand_written_config_is_normalized_too() {
+        let mut config = sample();
+        config.server_url = " http://localhost:8300/ ".into();
+        assert_eq!(config.server(), "http://localhost:8300");
+        // Never usable, but its entries still need one name.
+        config.server_url = "https://time.example.com/".into();
+        assert_eq!(config.server(), "https://time.example.com");
+    }
+
+    #[test]
+    fn a_missing_or_corrupt_file_is_not_a_saved_config() {
+        let path = temp_dir("not-saved").join("config.json");
+        let _ = fs::remove_file(&path);
+        assert_eq!(Config::saved(&path), None);
+        fs::write(&path, "{not json").unwrap();
+        assert_eq!(Config::saved(&path), None);
+        sample().save(&path).unwrap();
+        assert_eq!(Config::saved(&path), Some(sample()));
+    }
+
+    #[test]
     fn a_server_address_may_have_a_host_name_and_a_path() {
         for typed in ["http://localhost", "http://office.lan/hivetime"] {
             assert_eq!(server_address(typed).as_deref(), Ok(typed));
