@@ -10,7 +10,7 @@ import {
 } from "@/components/dashboard"
 import { Shell } from "@/components/shell"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { dayIndex, type Data } from "@/lib/dashboard"
+import { dayIndex, readData, type Data } from "@/lib/dashboard"
 
 function range(week: string): string {
   const day = (offset: number, year: boolean) =>
@@ -34,19 +34,11 @@ export function App() {
 
   useEffect(() => {
     fetch("/dashboard/data")
-      .then((res) => {
-        // A lost session ends on the login page, which comes back as HTML.
-        if (
-          res.redirected ||
-          !res.headers.get("content-type")?.includes("json")
-        ) {
-          window.location.href = "/login"
-          return null
-        }
-        if (!res.ok) throw new Error(String(res.status))
-        return res.json() as Promise<Data>
+      .then(readData)
+      .then((body) => {
+        if (body) setData(body)
+        else window.location.href = "/login"
       })
-      .then((body) => body && setData(body))
       .catch(() => setFailed(true))
   }, [])
 
