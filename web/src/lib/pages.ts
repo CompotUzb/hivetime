@@ -5,6 +5,7 @@ type Role = Data["me"]["role"]
 
 export const PAGES = [
   { name: "Dashboard", href: "/dashboard", ownerOnly: false },
+  { name: "Time", href: "/dashboard/time", ownerOnly: false },
   { name: "Projects", href: "/dashboard/projects", ownerOnly: false },
   { name: "Members", href: "/dashboard/members", ownerOnly: true },
 ] as const

@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 import {
+  Clock,
   Folders,
   SidebarIcon,
   SignOut,
@@ -32,6 +33,7 @@ type Me = Data["me"]
 
 const ICONS = {
   Dashboard: SquaresFour,
+  Time: Clock,
   Projects: Folders,
   Members: UsersThree,
 } satisfies Record<Page, unknown>
@@ -74,7 +76,6 @@ function AppSidebar({ me, page }: { me: Me; page: Page }) {
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          {/* Time joins here when its page ships (Q160). */}
           <nav aria-label="Pages">
             <SidebarMenu>
               {pagesFor(me.role).map(({ name, href }) => {

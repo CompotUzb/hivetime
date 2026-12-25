@@ -10,22 +10,7 @@ import {
 } from "@/components/dashboard"
 import { Shell } from "@/components/shell"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { dayIndex, readData, type Data } from "@/lib/dashboard"
-
-function range(week: string): string {
-  const day = (offset: number, year: boolean) =>
-    new Date(Date.parse(week) + offset * 86_400_000).toLocaleDateString(
-      "en-US",
-      {
-        timeZone: "UTC",
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        ...(year ? { year: "numeric" } : {}),
-      }
-    )
-  return `${day(0, false)} – ${day(6, true)}`
-}
+import { dayIndex, readData, weekRange, type Data } from "@/lib/dashboard"
 
 export function App() {
   const [data, setData] = useState<Data | null>(null)
@@ -68,7 +53,7 @@ export function App() {
     <Shell me={data.me} page="Dashboard">
       <header className="flex flex-col gap-1">
         <h1 className="m-0 text-2xl font-semibold">Dashboard</h1>
-        <p className="m-0 text-sm text-muted-foreground">{range(data.week)}</p>
+        <p className="m-0 text-sm text-muted-foreground">{weekRange(data.week)}</p>
         {owner && (
           <Tabs
             className="mt-3"

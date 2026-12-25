@@ -131,6 +131,7 @@ def screenshot_image(
 
 
 @router.get("/dashboard")
+@router.get("/dashboard/time")
 @router.get("/dashboard/projects")
 @router.get("/dashboard/members")
 def dashboard_page(user: User = Depends(dashboard_user)) -> Response:

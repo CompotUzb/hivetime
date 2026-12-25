@@ -170,3 +170,19 @@ export function stamp(date: string, time: string): string {
   })
   return `${day} ${time}`
 }
+
+// "Mon, Dec 7 – Sun, Dec 13, 2026", the line under a page title (Q115).
+export function weekRange(week: string): string {
+  const day = (offset: number, year: boolean) =>
+    new Date(Date.parse(week) + offset * 86_400_000).toLocaleDateString(
+      "en-US",
+      {
+        timeZone: "UTC",
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        ...(year ? { year: "numeric" } : {}),
+      }
+    )
+  return `${day(0, false)} – ${day(6, true)}`
+}

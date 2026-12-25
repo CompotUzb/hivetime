@@ -11,6 +11,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 - Web Dashboard (React) at `/dashboard`, where `/` now goes: tiles, Recent activity (latest screenshots), Timesheet, This week honeycomb with Group by, Team now (ALL) and My tasks (ME), ME / ALL tabs for the Owner. Replaces the Jinja2 Hours, Projects and Screenshots pages; only the login page stays Jinja2.
 - Projects page at `/dashboard/projects`, linked in the sidebar: the Owner creates, renames and archives projects and adds, renames, completes and reopens tasks; a Member adds and completes tasks.
 - Members page at `/dashboard/members`, linked in the sidebar for the Owner only: list people with their role, add a Member with an email and initial password, and remove one after a confirmation.
+- Time page at `/dashboard/time`, linked in the sidebar: a week of time entries with previous and next, the Owner's with a person filter, a Member's own. Start and stop can be edited and an entry deleted, each with a reason, and the week's changes are listed below.
 - `hivetime.sh`: install, update, uninstall, status and version for the desktop app, built from source with cargo.
 - `hivetime --version`.
 - Screenshots: one per 10-minute block while the timer runs (grim, all monitors, JPEG 1280 px wide, "Screenshot taken" notification), uploaded offline-first after their time entry; Owner sees everyone's, a Member their own; deleting one with a reason cuts its block out of the time entry; kept 90 days.

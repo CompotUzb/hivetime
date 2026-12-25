@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import StatementError
 from starlette.middleware.base import RequestResponseEndpoint
 
-from app.routers import auth, dashboard, dashboard_members, dashboard_projects, health, projects, screenshots, time_entries
+from app.routers import auth, dashboard, dashboard_members, dashboard_projects, dashboard_time, health, projects, screenshots, time_entries
 
 app = FastAPI(title="hivetime")
 app.include_router(health.router)
@@ -21,6 +21,7 @@ app.include_router(screenshots.router)
 app.include_router(dashboard.router)
 app.include_router(dashboard_projects.router)
 app.include_router(dashboard_members.router)
+app.include_router(dashboard_time.router)
 # The fonts and logo are served from here so the login page needs nothing from outside the tailnet.
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
 if (dashboard.WEB_DIST / "assets").is_dir():
