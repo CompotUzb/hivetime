@@ -42,6 +42,15 @@ enum Reply {
     TaskCompleted(i64, Result<(), ApiError>),
 }
 
+/// The open idle question and the time entry it is about (Q173).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct IdlePrompt {
+    /// Start of the entry the user was idle in, which tells it from any later one.
+    entry_started_at: i64,
+    since: i64,
+    back: i64,
+}
+
 struct App {
     config: Config,
     config_path: PathBuf,
@@ -63,7 +72,7 @@ struct App {
     /// Errors of the worker's screenshots and uploads, to show the user.
     worker_messages: Option<Receiver<String>>,
     /// An idle span of 5 minutes or more waiting for Keep or Drop (Q43).
-    idle_prompt: Option<(i64, i64)>,
+    idle_prompt: Option<IdlePrompt>,
     /// Unix second the active seconds are next written to disk.
     flush_at: i64,
     /// Read by the idle thread, which notifies even while the window is hidden.
@@ -173,7 +182,11 @@ impl App {
                     if back - since >= IDLE_LIMIT {
                         // Input before the break belongs to the running entry whatever the answer.
                         self.flush_activity(back);
-                        self.idle_prompt = Some((since, back));
+                        self.idle_prompt = Some(IdlePrompt {
+                            entry_started_at: started,
+                            since,
+                            back,
+                        });
                     }
                 }
             }
@@ -182,10 +195,15 @@ impl App {
 
     /// Keeps or drops the idle span the user was asked about.
     fn answer_idle(&mut self, answer: IdleAnswer, now: i64) {
-        let Some((since, back)) = self.idle_prompt.take() else {
+        let Some(prompt) = self.idle_prompt.take() else {
             return;
         };
-        let task = self.running.as_ref().map(|running| running.task_id);
+        let IdlePrompt { since, back, .. } = prompt;
+        let task = self
+            .running
+            .as_ref()
+            .filter(|running| running.started_at == prompt.entry_started_at)
+            .map(|running| running.task_id);
         let result = match (answer, task) {
             (IdleAnswer::Keep, _) | (_, None) => Ok(()),
             (IdleAnswer::DropAndContinue, Some(task)) => self.store.stop(since).and_then(|()| {
@@ -212,6 +230,8 @@ impl App {
         let Some(task_id) = self.task else {
             return;
         };
+        // The question ends with its entry, and unanswered means keep (Q173).
+        self.answer_idle(IdleAnswer::Keep, now);
         // Input so far belongs to the entry that was running, if any.
         self.flush_activity(now);
         match self.store.start(task_id, now) {
@@ -224,6 +244,8 @@ impl App {
 
     /// Stops the running time entry.
     fn stop_timer(&mut self, now: i64) {
+        // The question ends with its entry, and unanswered means keep (Q173).
+        self.answer_idle(IdleAnswer::Keep, now);
         self.flush_activity(now);
         self.timer_on.store(false, Ordering::Relaxed);
         match self.store.stop(now) {
@@ -644,7 +666,7 @@ impl App {
 
     /// The idle question of Q43, shown above the timer until answered.
     fn idle_question(&mut self, ui: &mut egui::Ui) {
-        let Some((since, back)) = self.idle_prompt else {
+        let Some(IdlePrompt { since, back, .. }) = self.idle_prompt else {
             return;
         };
         section(ui, egui::Margin::same(20), |ui| {
@@ -2300,7 +2322,14 @@ mod tests {
         let mut app = watched("long-idle");
         app.on_idle(IdleEvent::Idle(1_100));
         app.on_idle(IdleEvent::Resumed(1_400));
-        assert_eq!(app.idle_prompt, Some((1_100, 1_400)));
+        assert_eq!(
+            app.idle_prompt,
+            Some(IdlePrompt {
+                entry_started_at: 1_000,
+                since: 1_100,
+                back: 1_400
+            })
+        );
     }
 
     #[test]

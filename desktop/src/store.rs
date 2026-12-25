@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
 
+use crate::activity::BLOCK;
 use crate::api::{ActivityBlock, Project, Screenshot, TimeEntry};
 
 /// The time entry the timer is running on.
@@ -140,14 +141,18 @@ impl Store {
         Ok(())
     }
 
-    /// The activity blocks of an entry, oldest first.
+    /// The activity blocks that overlap a stopped entry, oldest first.
     fn activity(&self, client_id: &str) -> rusqlite::Result<Vec<ActivityBlock>> {
+        // The server refuses the whole entry for one block outside it, so it would never sync.
         self.conn
             .prepare(
-                "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', block_start, 'unixepoch'), active_seconds
-                 FROM activity_blocks WHERE client_id = ?1 ORDER BY block_start",
+                "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', b.block_start, 'unixepoch'), b.active_seconds
+                 FROM activity_blocks b JOIN time_entries e ON e.client_id = b.client_id
+                 WHERE b.client_id = ?1
+                   AND b.block_start < e.stopped_at AND b.block_start + ?2 > e.started_at
+                 ORDER BY b.block_start",
             )?
-            .query_map([client_id], |row| {
+            .query_map((client_id, BLOCK), |row| {
                 Ok(ActivityBlock {
                     block_start: row.get(0)?,
                     active_seconds: row.get(1)?,

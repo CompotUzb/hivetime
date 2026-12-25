@@ -14,3 +14,8 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 - `hivetime.sh`: install, update, uninstall, status and version for the desktop app, built from source with cargo.
 - `hivetime --version`.
 - Screenshots: one per 10-minute block while the timer runs (grim, all monitors, JPEG 1280 px wide, "Screenshot taken" notification), uploaded offline-first after their time entry; Owner sees everyone's, a Member their own; deleting one with a reason cuts its block out of the time entry; kept 90 days.
+
+### Fixed
+
+- The idle question closes when its time entry ends (Start, Stop, Log out or Quit) and keeps the idle time. A late answer no longer cuts the next entry to 1 second or gives it activity from before its start (Q173).
+- Time entries the server refused because of an activity block outside them now upload (Q173).
