@@ -19,6 +19,7 @@ pub fn moment(block_start: i64, started_at: i64, random: u64) -> i64 {
 }
 
 /// Scales a captured image file (PPM, PNG or JPEG) to at most WIDTH pixels wide and encodes it as JPEG.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub fn shrink(captured: &[u8]) -> Option<Vec<u8>> {
     finish(image::load_from_memory(captured).ok()?)
 }
@@ -42,7 +43,9 @@ pub fn bgra_to_rgb(width: u32, height: u32, bgra: &[u8]) -> Option<RgbImage> {
         return None;
     }
     let rgb = bgra[..size]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|pixel| [pixel[2], pixel[1], pixel[0]])
         .collect();
     RgbImage::from_raw(width, height, rgb)
@@ -97,14 +100,41 @@ mod platform {
 mod platform {
     use std::fs;
     use std::process::Command;
+    use std::sync::Once;
 
     /// More displays than anyone has; screencapture writes one file per display it finds.
     const MAX_DISPLAYS: usize = 8;
 
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    static ASKED: Once = Once::new();
+
+    /// Whether macOS lets the app see other windows; asks the user once per run when it does not (Q169).
+    fn allowed() -> bool {
+        // SAFETY: both take no arguments and only read or request this app's own permission.
+        if unsafe { CGPreflightScreenCaptureAccess() } {
+            return true;
+        }
+        ASKED.call_once(|| {
+            unsafe { CGRequestScreenCaptureAccess() };
+            crate::notify::show(
+                "Screenshots are off. Allow hivetime under Privacy & Security, Screen Recording, then open it again.",
+            );
+        });
+        false
+    }
+
     /// screencapture writes each display to its own file; they are stitched left to right.
     ///
-    /// Without Screen Recording permission macOS returns only the wallpaper (Q169).
+    /// Without Screen Recording permission there is no screenshot (Q169).
     pub fn capture() -> Option<Vec<u8>> {
+        if !allowed() {
+            return None;
+        }
         let dir = std::env::temp_dir().join(format!("hivetime-shot-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).ok()?;

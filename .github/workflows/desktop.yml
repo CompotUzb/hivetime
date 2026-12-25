@@ -6,7 +6,8 @@ on:
     branches: [dev, main]
     paths: ["desktop/**", "hivetime.sh", "hivetime.ps1", "scripts/test-hivetime-sh.sh", ".github/workflows/desktop.yml"]
   push:
-    branches: [dev, main]
+    # feature/**: a fork tests its branch before the owner approves CI on the pull request.
+    branches: [dev, main, "feature/**"]
     paths: ["desktop/**", "hivetime.sh", "hivetime.ps1", "scripts/test-hivetime-sh.sh", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
@@ -74,7 +75,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:HIVETIME_REPO = $PWD.Path
+          # No tags: with a release out, install would build that instead of this commit.
+          $env:HIVETIME_REPO = Join-Path $env:RUNNER_TEMP 'origin'
+          git clone -q --no-tags $PWD.Path $env:HIVETIME_REPO
           $env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'desktop\target'
           .\hivetime.ps1 install
           if ($LASTEXITCODE -ne 0) { throw 'install failed' }

@@ -76,11 +76,18 @@ pub fn notice(version: &str) -> String {
 /// The reason as text when git is missing, the repo cannot be reached or git fails.
 pub fn fetch_tags(repo: &str) -> Result<Vec<String>, String> {
     let mut git = Command::new("git");
-    git.args(["ls-remote", "--tags", "--", repo])
-        // The repo is public: never stop to ask for a login.
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::null());
+    // A stalled connection gives up after 30 s instead of ending the checks for good.
+    git.args([
+        "-c",
+        "http.lowSpeedLimit=1000",
+        "-c",
+        "http.lowSpeedTime=30",
+    ])
+    .args(["ls-remote", "--tags", "--", repo])
+    // The repo is public: never stop to ask for a login.
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GCM_INTERACTIVE", "never")
+    .stdin(Stdio::null());
     #[cfg(windows)]
     {
         // CREATE_NO_WINDOW: the app has no console, so git would flash one of its own.

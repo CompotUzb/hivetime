@@ -98,7 +98,8 @@ sync_source() {
 }
 
 newest_release() {
-    git -C "$SRC_DIR" tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1
+    git -C "$SRC_DIR" tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname |
+        { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed -n 1p
 }
 
 # Prints the git ref to build: a vX.Y.Z tag, or the default branch when nothing is released.
@@ -142,10 +143,12 @@ write_app_bundle() {
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$(cargo_version)</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSScreenCaptureUsageDescription</key><string>hivetime takes one screenshot per 10 minutes while the timer runs.</string>
+    <key>LSAppNapIsDisabled</key><true/>
 </dict>
 </plist>
 EOF
+    # Signs the bundle as one app, so macOS lists hivetime by its own name under Screen Recording.
+    codesign --force --sign - --identifier com.github.abduvaliy-engineer.hivetime "$APP"
 }
 
 write_desktop_entry() {

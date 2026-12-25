@@ -79,7 +79,7 @@ function Sync-Source {
 
 function Newest-Release {
     $tags = & git -C $SrcDir tag --list 'v[0-9]*.[0-9]*.[0-9]*'
-    $tags | Sort-Object { [version]$_.Substring(1) } -Descending | Select-Object -First 1
+    $tags | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Substring(1) } -Descending | Select-Object -First 1
 }
 
 # The git ref to build: a vX.Y.Z tag, or the default branch when nothing is released.
@@ -186,7 +186,7 @@ function Cmd-Status {
     if (Test-Path $Bin) {
         Say "installed: $(Installed-Version) at $Bin"
         if (Test-Path $Stamp) {
-            $ref, $commit = (Get-Content $Stamp).Split(' ')
+            $ref, $commit, $null = (Get-Content $Stamp).Split(' ')
             if ($ref -like 'v*') { Say "release: $ref (commit $commit)" }
             else { Say "release: none, built from the default branch (commit $commit)" }
         }

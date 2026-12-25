@@ -13,7 +13,8 @@ export XDG_DATA_HOME=$HOME/.local/share XDG_CONFIG_HOME=$HOME/.config
 # Reuses the repo's build cache so the test does not compile every crate again.
 export CARGO_TARGET_DIR=$root/desktop/target
 export HIVETIME_REPO=$tmp/origin
-git clone -q "$root" "$HIVETIME_REPO"
+# No tags: the test makes its own releases, and real ones would clash with them.
+git clone -q --no-tags "$root" "$HIVETIME_REPO"
 git -C "$HIVETIME_REPO" config user.email test@example.com
 git -C "$HIVETIME_REPO" config user.name test
 
@@ -56,6 +57,7 @@ fi
 check "status shows the branch build" '"$sh" status | grep -q "installed: hivetime 0.1.0"'
 
 git -C "$HIVETIME_REPO" tag v0.1.0
+git -C "$HIVETIME_REPO" tag v0.3.0-rc1
 check "update moves to the newest release" '"$sh" update >/dev/null && "$sh" status | grep -q "release: v0.1.0"'
 check "update on the newest release does nothing" '"$sh" update | grep -q "already up to date"'
 check "install of an unknown release fails" '! "$sh" install 9.9.9 >/dev/null 2>&1'
