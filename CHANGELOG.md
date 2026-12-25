@@ -6,6 +6,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 
 ### Added
 
+- Windows setup program: `hivetime-setup-X.Y.Z.exe` installs the app for the current user with no scripts, build tools or administrator rights, and is attached to every release (Q181).
 - Choose the server on the login card: a small link shows the current address and opens a field for your own server (Q177).
 - Update notice: the desktop app checks for a newer `vX.Y.Z` release at start and every 6 hours, and shows a notification plus a line with the update command (Q172).
 - The desktop app runs on Windows and macOS as well as Linux: idle time, activity %, screenshots and notifications on each (Q167, Q168). `hivetime.ps1` installs it on Windows; `hivetime.sh` also installs it on macOS as `~/Applications/hivetime.app` (Q170). CI checks all three systems (Q171).
