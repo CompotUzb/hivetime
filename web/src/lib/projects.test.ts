@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest"
 
 import {
-  isProjectsPage,
   nameError,
   request,
   split,
@@ -47,13 +46,6 @@ function answer(status: number, body: unknown, redirected = false) {
   return fetch
 }
 
-test("only the Projects address opens the Projects page, with or without a last slash", () => {
-  expect(isProjectsPage("/dashboard/projects")).toBe(true)
-  expect(isProjectsPage("/dashboard/projects/")).toBe(true)
-  expect(isProjectsPage("/dashboard")).toBe(false)
-  expect(isProjectsPage("/dashboard/")).toBe(false)
-})
-
 test("a name needs 1 to 100 characters once trimmed, as on the server", () => {
   expect(nameError("  ")).toBe("Enter a name.")
   expect(nameError("x".repeat(101))).toBe("Use at most 100 characters.")
@@ -97,6 +89,20 @@ test("a write sends JSON to the cookie route and gives back what was saved", asy
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: '{"name":"Project 1"}',
+  })
+})
+
+test("a removal answers 204 without a body, which is a success", async () => {
+  const response = new Response(null, { status: 204 })
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response))
+  await expect(request("DELETE", "members/2")).resolves.toBeNull()
+})
+
+test("a refusal keeps its status, so a page can explain it", async () => {
+  answer(409, { detail: "Email already registered" })
+  await expect(request("POST", "members", {})).rejects.toMatchObject({
+    status: 409,
+    message: "Email already registered",
   })
 })
 
