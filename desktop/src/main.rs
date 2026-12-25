@@ -1448,7 +1448,7 @@ impl Worker {
     fn upload(&mut self) -> Result<(), ApiError> {
         // Read every round: the window logs in and out.
         let config = Config::load(&self.config_path);
-        let Some(token) = config.token else {
+        let Some(token) = config.token.as_deref() else {
             return Ok(());
         };
         let url = &config.server_url;
@@ -1456,7 +1456,7 @@ impl Worker {
         self.store.set_server(Some(&config.server()));
         let mut refused = false;
         for entry in self.store.unsynced().map_err(local)? {
-            if api::upload_entry(url, &token, &entry)? {
+            if api::upload_entry(url, token, &entry)? {
                 self.store.mark_synced(&entry.client_id).map_err(local)?;
             } else {
                 // The entry is not lost: it is offered to the server again at every round.
@@ -1465,7 +1465,7 @@ impl Worker {
         }
         for shot in self.store.unsynced_screenshots().map_err(local)? {
             // A refused screenshot goes too: its entry was deleted or cut, so the server will never take it.
-            api::upload_screenshot(url, &token, &shot)?;
+            api::upload_screenshot(url, token, &shot)?;
             self.store
                 .forget_screenshot(&shot.client_id)
                 .map_err(local)?;
