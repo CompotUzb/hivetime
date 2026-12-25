@@ -24,6 +24,8 @@ It needs `git` and `cargo` ([rustup](https://rustup.rs)), builds from source and
 
 On Windows, download `hivetime-setup-X.Y.Z.exe` from the [latest release](https://github.com/abduvaliy-engineer/hivetime/releases/latest) and open it. It needs no administrator rights. It is not code-signed yet, so Windows may warn about an unknown publisher, and a computer with Smart App Control on blocks it.
 
+On a Mac, download `hivetime-X.Y.Z.dmg` from the same page, open it and drag hivetime to Applications (macOS 11 or newer). It is not notarized by Apple yet, so the first time macOS refuses to open it: go to System Settings, Privacy & Security, and choose Open Anyway.
+
 To build it from source on Windows instead, in PowerShell (needs `git`, [rustup](https://rustup.rs) and the Visual Studio Build Tools with "Desktop development with C++"):
 
 ```powershell

@@ -668,7 +668,7 @@ impl App {
                 )
                 .wrap(),
             );
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if update::is_setup() && ui.small_button("Download").clicked() {
                 update::open_releases();
             }

@@ -12,7 +12,7 @@ use std::time::Duration;
 /// The repo the installers build from.
 const REPO_URL: &str = "https://github.com/abduvaliy-engineer/hivetime.git";
 
-/// Where the Windows setup program of each release is.
+/// Where the Windows setup program and the Mac disk image of each release are.
 pub const RELEASES_URL: &str = "https://github.com/abduvaliy-engineer/hivetime/releases/latest";
 
 /// How often a running app looks again.
@@ -57,12 +57,17 @@ pub fn tags_in(advertisement: &str) -> Vec<String> {
     tags
 }
 
-/// Whether the program at `exe` was put there by the Windows setup program, which leaves its uninstaller beside it.
+/// Whether the program at `exe` came from the Windows setup program, which leaves its uninstaller beside it,
+/// or from the Mac disk image, whose bundle carries a marker.
 pub fn from_setup(exe: &Path) -> bool {
-    exe.with_file_name("unins000.exe").exists()
+    let marker = exe
+        .parent()
+        .and_then(Path::parent)
+        .map(|contents| contents.join("Resources").join("from-dmg"));
+    exe.with_file_name("unins000.exe").exists() || marker.is_some_and(|marker| marker.exists())
 }
 
-/// Whether this running app came from the Windows setup program (Q181).
+/// Whether this running app came from the Windows setup program (Q181) or the Mac disk image (Q182).
 pub fn is_setup() -> bool {
     std::env::current_exe().is_ok_and(|exe| from_setup(&exe))
 }
@@ -70,7 +75,7 @@ pub fn is_setup() -> bool {
 /// How the user updates: the next setup program, or a command in the folder they cloned hivetime into.
 pub fn command(setup: bool) -> String {
     if setup {
-        format!("the new setup program from {RELEASES_URL}")
+        format!("the new version from {RELEASES_URL}")
     } else if cfg!(windows) {
         r".\hivetime.ps1 update".into()
     } else {
@@ -78,10 +83,11 @@ pub fn command(setup: bool) -> String {
     }
 }
 
-/// Opens the page with the new setup program in the browser.
-#[cfg(windows)]
+/// Opens the page with the new version in the browser.
+#[cfg(any(windows, target_os = "macos"))]
 pub fn open_releases() {
-    let _ = Command::new("explorer").arg(RELEASES_URL).spawn();
+    let opener = if cfg!(windows) { "explorer" } else { "open" };
+    let _ = Command::new(opener).arg(RELEASES_URL).spawn();
 }
 
 /// The text of the notice for `version`.
@@ -91,13 +97,18 @@ pub fn notice(version: &str, setup: bool) -> String {
 
 /// The tags of the git repo at `repo` (a URL or a path), read with `git ls-remote --tags`.
 ///
-/// git brings its own https, so the app needs no TLS. The scripts need git, but the Windows setup program does not,
-/// so there curl steps in when git is missing (Q181).
+/// git brings its own https, so the app needs no TLS. The scripts need git, but the Windows setup program and the
+/// Mac disk image do not, so an app from those uses the system's curl (Q181, Q182).
 ///
 /// # Errors
 ///
 /// The reason as text when git is missing, the repo cannot be reached or git fails.
 pub fn fetch_tags(repo: &str) -> Result<Vec<String>, String> {
+    // On a Mac without developer tools, even starting git opens a dialog about installing them.
+    #[cfg(any(windows, target_os = "macos"))]
+    if is_setup() {
+        return fetch_tags_with_curl(repo);
+    }
     let mut git = Command::new("git");
     // A stalled connection gives up after 30 s instead of ending the checks for good.
     git.args([
@@ -116,25 +127,29 @@ pub fn fetch_tags(repo: &str) -> Result<Vec<String>, String> {
         // CREATE_NO_WINDOW: the app has no console, so git would flash one of its own.
         std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
     }
-    let output = match git.output() {
-        #[cfg(windows)]
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fetch_tags_with_curl(repo),
-        output => output.map_err(|e| format!("could not run git: {e}"))?,
-    };
+    let output = git
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     Ok(tags_in(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// The tags of the repo at the http(s) address `repo`, read with the curl that comes with Windows 10 and later.
-#[cfg(windows)]
+/// The tags of the repo at the http(s) address `repo`, read with the curl that comes with Windows 10 and macOS.
+#[cfg(any(windows, target_os = "macos"))]
 fn fetch_tags_with_curl(repo: &str) -> Result<Vec<String>, String> {
-    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let mut curl = Command::new(format!(r"{system}\System32\curl.exe"));
+    let program = if cfg!(windows) {
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        format!(r"{system}\System32\curl.exe")
+    } else {
+        "/usr/bin/curl".into()
+    };
+    let mut curl = Command::new(program);
     curl.args(["--fail", "--silent", "--show-error", "--max-time", "30"])
         .arg(format!("{repo}/info/refs?service=git-upload-pack"))
         .stdin(Stdio::null());
+    #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000);
     let output = curl
         .output()
