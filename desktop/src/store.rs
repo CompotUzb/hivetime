@@ -493,17 +493,22 @@ impl Store {
     }
 
     /// The screenshots of the current account and server whose time entry the server has, oldest first (Q106).
-    pub fn unsynced_screenshots(&self) -> rusqlite::Result<Vec<Screenshot>> {
+    ///
+    /// `reported` is the running entry when the server just got its report (Q188).
+    pub fn unsynced_screenshots(
+        &self,
+        reported: Option<&str>,
+    ) -> rusqlite::Result<Vec<Screenshot>> {
         self.conn
             .prepare(
                 "SELECT s.client_id, s.entry_client_id,
                         strftime('%Y-%m-%dT%H:%M:%SZ', s.taken_at, 'unixepoch')
                  FROM screenshots s JOIN time_entries e ON e.client_id = s.entry_client_id
-                 WHERE e.synced = 1 AND (e.account IS NULL OR e.account = ?1)
+                 WHERE (e.synced = 1 OR e.client_id = ?3) AND (e.account IS NULL OR e.account = ?1)
                    AND (e.server IS NULL OR e.server = ?2)
                  ORDER BY s.taken_at",
             )?
-            .query_map((&self.account, &self.server), |row| {
+            .query_map((&self.account, &self.server, reported), |row| {
                 let client_id: String = row.get(0)?;
                 Ok(Screenshot {
                     path: self.shot_path(&client_id),
@@ -1210,7 +1215,7 @@ mod tests {
         store.stop(1_200).unwrap();
         let entry = store.unsynced().unwrap().remove(0).client_id;
         store.mark_synced(&entry).unwrap();
-        let [shot] = &store.unsynced_screenshots().unwrap()[..] else {
+        let [shot] = &store.unsynced_screenshots(None).unwrap()[..] else {
             panic!("expected one screenshot");
         };
         assert_eq!(shot.entry_client_id, entry);
@@ -1235,12 +1240,12 @@ mod tests {
         let store = Store::open(&db_path("shot-waits")).unwrap();
         store.start(11, 1_000).unwrap();
         store.add_screenshot(1_100, JPEG).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(store.unsynced_screenshots(None).unwrap(), vec![]);
         store.stop(1_200).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(store.unsynced_screenshots(None).unwrap(), vec![]);
         let entry = store.unsynced().unwrap().remove(0).client_id;
         store.mark_synced(&entry).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap().len(), 1);
+        assert_eq!(store.unsynced_screenshots(None).unwrap().len(), 1);
     }
 
     #[test]
@@ -1252,9 +1257,9 @@ mod tests {
         store
             .mark_synced(&store.unsynced().unwrap()[0].client_id)
             .unwrap();
-        let shot = store.unsynced_screenshots().unwrap().remove(0);
+        let shot = store.unsynced_screenshots(None).unwrap().remove(0);
         store.forget_screenshot(&shot.client_id).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(store.unsynced_screenshots(None).unwrap(), vec![]);
         assert!(!shot.path.exists());
     }
 }

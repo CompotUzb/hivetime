@@ -187,6 +187,23 @@ def list_screenshots(session: Session, user: User, start: datetime, stop: dateti
     return session.scalars(shots.order_by(Screenshot.taken_at, Screenshot.id)).all()
 
 
+def drop_after(session: Session, entry: TimeEntry, stop: datetime) -> list[Path]:
+    """Delete an entry's screenshots taken after a moment, for minutes the person dropped (Q188).
+
+    Args:
+        session: Database session.
+        entry: The time entry.
+        stop: Where the entry now stops.
+
+    Returns:
+        Their files, for the caller to delete once it has committed.
+    """
+    gone = session.scalars(select(Screenshot).where(Screenshot.entry_id == entry.id, Screenshot.taken_at > stop)).all()
+    for shot in gone:
+        session.delete(shot)
+    return [path(shot) for shot in gone]
+
+
 def _split_off(session: Session, user: User, entry: TimeEntry, start: datetime, reason: str) -> None:
     """Move the part of an entry from `start` on into a new entry, with its activity and screenshots.
 
@@ -230,9 +247,12 @@ def delete_screenshot(session: Session, user: User, shot_id: int, reason: str) -
 
     Raises:
         ScreenshotNotFound: If the id is unknown or the user may not see it.
+        StillRunning: If someone is tracking its entry right now.
     """
     shot = find(session, user, shot_id)
     entry = shot.entry
+    if time_entries.is_live(entry):
+        raise time_entries.StillRunning
     block = block_start(shot.taken_at)
     cut_from, cut_to = max(block, entry.started_at), min(block + BLOCK, entry.stopped_at)
     if cut_from >= cut_to:

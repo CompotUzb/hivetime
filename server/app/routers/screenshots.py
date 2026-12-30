@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.dependencies import current_user
 from app.models import Screenshot, User
-from app.routers.time_entries import Reason
-from app.services import screenshots
+from app.routers.time_entries import RUNNING, Reason
+from app.services import screenshots, time_entries
 
 router = APIRouter(prefix="/api/screenshots", tags=["screenshots"])
 
@@ -163,7 +163,7 @@ def screenshot_image(
     return FileResponse(file, media_type="image/jpeg")
 
 
-@router.delete("/{shot_id}", status_code=204, responses=NO_SHOT)
+@router.delete("/{shot_id}", status_code=204, responses=NO_SHOT | {409: {"description": "Its time entry is still running."}})
 def delete_screenshot(
     shot_id: int,
     reason: Annotated[Reason, Query()],
@@ -183,9 +183,11 @@ def delete_screenshot(
         session: Database session.
 
     Raises:
-        HTTPException: 404 if the user can see no such screenshot.
+        HTTPException: 404 if the user can see no such screenshot, 409 if its time entry is still running.
     """
     try:
         screenshots.delete_screenshot(session, user, shot_id, reason)
     except screenshots.ScreenshotNotFound:
         raise HTTPException(404, "Screenshot not found") from None
+    except time_entries.StillRunning:
+        raise HTTPException(409, RUNNING) from None
