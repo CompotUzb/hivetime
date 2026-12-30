@@ -1,4 +1,4 @@
-//! Screenshots: one per 10-minute block while the timer runs, all monitors in one JPEG (Q102, Q105).
+//! Screenshots: one per 10-minute block while the timer runs, a JPEG per monitor (Q102, Q189).
 //!
 //! Each system captures with what it has built in (Q168): grim on Linux, `screencapture` on macOS, GDI on Windows.
 
@@ -7,8 +7,8 @@ use image::{DynamicImage, RgbImage};
 
 use crate::activity::BLOCK;
 
-/// Captures wider than this are scaled down to it, keeping their shape (Q105).
-pub const WIDTH: u32 = 1280;
+/// Captures wider than this are scaled down to it, keeping their shape (Q189).
+pub const WIDTH: u32 = 1920;
 
 /// A moment in the tracked part of a block, from `random`: the block itself, or from the timer's start on.
 pub fn moment(block_start: i64, started_at: i64, random: u64) -> i64 {
@@ -51,26 +51,27 @@ pub fn bgra_to_rgb(width: u32, height: u32, bgra: &[u8]) -> Option<RgbImage> {
     RgbImage::from_raw(width, height, rgb)
 }
 
-/// Puts one image per monitor side by side, left to right, on black; None for no monitors.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-pub fn stitch(monitors: Vec<RgbImage>) -> Option<RgbImage> {
-    if monitors.is_empty() {
-        return None;
-    }
-    let width = monitors.iter().map(RgbImage::width).sum();
-    let height = monitors.iter().map(RgbImage::height).max().unwrap_or(0);
-    let mut all = RgbImage::new(width, height);
-    let mut left = 0;
-    for monitor in &monitors {
-        image::imageops::replace(&mut all, monitor, i64::from(left), 0);
-        left += monitor.width();
-    }
-    Some(all)
+/// Cuts each monitor (x, y, width, height) out of a capture of the whole desktop, whose top left is at `origin`.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub fn cut(
+    desktop: &RgbImage,
+    origin: (i32, i32),
+    monitors: &[(i32, i32, i32, i32)],
+) -> Vec<RgbImage> {
+    let inside = |&(x, y, width, height): &(i32, i32, i32, i32)| {
+        let left = u32::try_from(x - origin.0).ok()?;
+        let top = u32::try_from(y - origin.1).ok()?;
+        let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+        let fits = left + width <= desktop.width() && top + height <= desktop.height();
+        (fits && width > 0 && height > 0)
+            .then(|| image::imageops::crop_imm(desktop, left, top, width, height).to_image())
+    };
+    monitors.iter().filter_map(inside).collect()
 }
 
-/// Captures every monitor as one image and shrinks it; None when anything fails (Q103).
-pub fn capture() -> Option<Vec<u8>> {
-    platform::capture()
+/// Captures every monitor as its own JPEG, left to right; None when nothing could be captured (Q103).
+pub fn capture() -> Option<Vec<Vec<u8>>> {
+    platform::capture().filter(|monitors| !monitors.is_empty())
 }
 
 /// Tells the user a screenshot was taken (Q103).
@@ -82,10 +83,85 @@ pub fn notify() {
 mod platform {
     use std::process::Command;
 
-    /// grim stitches all Wayland outputs by default.
-    pub fn capture() -> Option<Vec<u8>> {
+    use wayland_client::protocol::{wl_output, wl_registry};
+    use wayland_client::{Connection, Dispatch, QueueHandle};
+
+    /// Names and left edges of the monitors, as the compositor tells them.
+    #[derive(Default)]
+    struct Outputs(Vec<(i32, String)>);
+
+    impl Dispatch<wl_registry::WlRegistry, ()> for Outputs {
+        fn event(
+            state: &mut Self,
+            registry: &wl_registry::WlRegistry,
+            event: wl_registry::Event,
+            _: &(),
+            _: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            // Version 4 brings the name that grim takes.
+            if let wl_registry::Event::Global {
+                name,
+                interface,
+                version: 4..,
+            } = event
+                && interface == "wl_output"
+            {
+                state.0.push((0, String::new()));
+                registry.bind::<wl_output::WlOutput, _, _>(name, 4, qh, state.0.len() - 1);
+            }
+        }
+    }
+
+    impl Dispatch<wl_output::WlOutput, usize> for Outputs {
+        fn event(
+            state: &mut Self,
+            _: &wl_output::WlOutput,
+            event: wl_output::Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                wl_output::Event::Geometry { x, .. } => state.0[*index].0 = x,
+                wl_output::Event::Name { name } => state.0[*index].1 = name,
+                _ => {}
+            }
+        }
+    }
+
+    /// The monitors left to right; None when the compositor does not name them.
+    fn monitors() -> Option<Vec<String>> {
+        let connection = Connection::connect_to_env().ok()?;
+        let mut queue = connection.new_event_queue();
+        connection.display().get_registry(&queue.handle(), ());
+        let mut outputs = Outputs::default();
+        // The first round trip finds the monitors, the second reads them.
+        queue.roundtrip(&mut outputs).ok()?;
+        queue.roundtrip(&mut outputs).ok()?;
+        outputs.0.sort();
+        let names: Vec<_> = outputs.0.into_iter().map(|(_, name)| name).collect();
+        (!names.is_empty() && !names.contains(&String::new())).then_some(names)
+    }
+
+    /// One grim per monitor; a monitor unplugged in the meantime is left out.
+    pub fn capture() -> Option<Vec<Vec<u8>>> {
+        let Some(monitors) = monitors() else {
+            // Without names grim still captures all of them in one image.
+            return Some(vec![grim(&[])?]);
+        };
+        Some(
+            monitors
+                .iter()
+                .filter_map(|name| grim(&["-o", name]))
+                .collect(),
+        )
+    }
+
+    fn grim(which: &[&str]) -> Option<Vec<u8>> {
         // PPM is raw pixels, so nothing is compressed twice.
         let output = Command::new("grim")
+            .args(which)
             .args(["-t", "ppm", "-"])
             .output()
             .ok()?;
@@ -128,10 +204,10 @@ mod platform {
         false
     }
 
-    /// screencapture writes each display to its own file; they are stitched left to right.
+    /// screencapture writes each display to its own file.
     ///
     /// Without Screen Recording permission there is no screenshot (Q169).
-    pub fn capture() -> Option<Vec<u8>> {
+    pub fn capture() -> Option<Vec<Vec<u8>>> {
         if !allowed() {
             return None;
         }
@@ -149,13 +225,13 @@ mod platform {
         let monitors = files
             .iter()
             .filter_map(|file| image::open(file).ok())
-            .map(image::DynamicImage::into_rgb8)
+            .filter_map(super::finish)
             .collect();
         let _ = fs::remove_dir_all(&dir);
         if !status.ok()?.success() {
             return None;
         }
-        super::finish(super::stitch(monitors)?.into())
+        Some(monitors)
     }
 }
 
@@ -163,13 +239,35 @@ mod platform {
 mod platform {
     use std::ptr::null_mut;
 
+    use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi as gdi;
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
-    /// Copies the virtual screen, which spans every monitor in their real layout.
+    /// Adds a monitor's rectangle to the list `data` points to.
+    ///
+    /// # Safety
+    /// `rect` and `data` must be valid, as EnumDisplayMonitors passes them on.
+    unsafe extern "system" fn add_monitor(
+        _: gdi::HMONITOR,
+        _: gdi::HDC,
+        rect: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        // SAFETY: see above; the list outlives the enumeration.
+        let (rect, monitors) = unsafe { (*rect, &mut *(data as *mut Vec<(i32, i32, i32, i32)>)) };
+        monitors.push((
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        ));
+        1
+    }
+
+    /// Copies the virtual screen, which spans every monitor in their real layout, and cuts it per monitor.
     ///
     /// eframe makes the process DPI aware, so the sizes are real pixels on scaled monitors too.
-    pub fn capture() -> Option<Vec<u8>> {
+    pub fn capture() -> Option<Vec<Vec<u8>>> {
         // SAFETY: every handle is checked before use and released on every path below;
         // the pixel buffer is exactly the size GetDIBits is told to fill.
         unsafe {
@@ -223,8 +321,18 @@ mod platform {
             if !copied || lines != height {
                 return None;
             }
-            let image = super::bgra_to_rgb(width as u32, height as u32, &pixels)?;
-            super::finish(image.into())
+            let desktop = super::bgra_to_rgb(width as u32, height as u32, &pixels)?;
+            let mut monitors: Vec<(i32, i32, i32, i32)> = Vec::new();
+            let list = &raw mut monitors as LPARAM;
+            gdi::EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(add_monitor), list);
+            monitors.sort();
+            let images = super::cut(&desktop, (x, y), &monitors);
+            Some(
+                images
+                    .into_iter()
+                    .filter_map(|image| super::finish(image.into()))
+                    .collect(),
+            )
         }
     }
 }
@@ -260,8 +368,8 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_capture_is_shrunk_to_a_1280_px_wide_jpeg() {
-        let jpeg = shrink(&ppm(2_560, 720)).unwrap();
+    fn a_wide_capture_is_shrunk_to_a_1920_px_wide_jpeg() {
+        let jpeg = shrink(&ppm(3_840, 720)).unwrap();
         assert_eq!(&jpeg[..3], b"\xff\xd8\xff");
         let image = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((image.width(), image.height()), (WIDTH, 360));
@@ -291,27 +399,25 @@ mod tests {
     }
 
     #[test]
-    fn monitors_are_stitched_left_to_right() {
-        let left = RgbImage::from_pixel(4, 3, image::Rgb([1, 1, 1]));
-        let right = RgbImage::from_pixel(2, 5, image::Rgb([2, 2, 2]));
-        let both = stitch(vec![left, right]).unwrap();
-        assert_eq!((both.width(), both.height()), (6, 5));
-        assert_eq!(both.get_pixel(0, 0), &image::Rgb([1, 1, 1]));
-        assert_eq!(both.get_pixel(4, 4), &image::Rgb([2, 2, 2]));
-        // Below the shorter monitor stays black.
-        assert_eq!(both.get_pixel(0, 4), &image::Rgb([0, 0, 0]));
+    fn each_monitor_is_cut_out_of_the_whole_desktop() {
+        // A 2 px wide monitor at x = -2 beside a taller 3 px one at 0.
+        let mut desktop = RgbImage::from_pixel(5, 4, image::Rgb([2, 2, 2]));
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            desktop.put_pixel(x, y, image::Rgb([1, 1, 1]));
+        }
+        let [left, right] = &cut(&desktop, (-2, 0), &[(-2, 0, 2, 2), (0, 0, 3, 4)])[..] else {
+            panic!("not two monitors");
+        };
+        assert_eq!((left.width(), left.height()), (2, 2));
+        assert!(left.pixels().all(|pixel| pixel.0 == [1, 1, 1]));
+        assert_eq!((right.width(), right.height()), (3, 4));
+        assert!(right.pixels().all(|pixel| pixel.0 == [2, 2, 2]));
     }
 
     #[test]
-    fn no_monitors_is_no_image() {
-        assert_eq!(stitch(Vec::new()), None);
-    }
-
-    #[test]
-    fn a_wide_stitched_image_is_shrunk_like_a_capture() {
-        let wide = RgbImage::from_pixel(2_560, 720, image::Rgb([9, 9, 9]));
-        let image = image::load_from_memory(&finish(wide.into()).unwrap()).unwrap();
-        assert_eq!((image.width(), image.height()), (WIDTH, 360));
+    fn a_monitor_outside_the_capture_is_left_out() {
+        let desktop = RgbImage::new(4, 4);
+        assert_eq!(cut(&desktop, (0, 0), &[(4, 0, 4, 4), (0, 0, 0, 4)]), []);
     }
 
     /// Takes one real screenshot of this machine and shows the notification.
@@ -319,14 +425,15 @@ mod tests {
     #[test]
     #[ignore]
     fn real_capture() {
-        let jpeg = capture().expect("the capture tool captured nothing");
-        let image = image::load_from_memory(&jpeg).unwrap();
-        println!(
-            "JPEG {} bytes, {}x{}",
-            jpeg.len(),
-            image.width(),
-            image.height()
-        );
+        for jpeg in capture().expect("the capture tool captured nothing") {
+            let image = image::load_from_memory(&jpeg).unwrap();
+            println!(
+                "JPEG {} bytes, {}x{}",
+                jpeg.len(),
+                image.width(),
+                image.height()
+            );
+        }
         notify();
     }
 }

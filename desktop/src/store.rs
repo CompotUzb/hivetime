@@ -506,7 +506,7 @@ impl Store {
                  FROM screenshots s JOIN time_entries e ON e.client_id = s.entry_client_id
                  WHERE (e.synced = 1 OR e.client_id = ?3) AND (e.account IS NULL OR e.account = ?1)
                    AND (e.server IS NULL OR e.server = ?2)
-                 ORDER BY s.taken_at",
+                 ORDER BY s.taken_at, s.rowid",
             )?
             .query_map((&self.account, &self.server, reported), |row| {
                 let client_id: String = row.get(0)?;

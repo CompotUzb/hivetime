@@ -20,7 +20,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 - The Docker server runs on Postgres 17 with 4 workers and a daily backup kept 14 days. A server with data must run `move-to-postgres` once, see the README.
 - `hivetime.sh`: install, update, uninstall, status and version for the desktop app, built from source with cargo.
 - `hivetime --version`.
-- Screenshots: one per 10-minute block while the timer runs (grim, all monitors, JPEG 1280 px wide, "Screenshot taken" notification), uploaded offline-first after their time entry; Owner sees everyone's, a Member their own; deleting one with a reason cuts its block out of the time entry; kept 90 days.
+- Screenshots: one per 10-minute block while the timer runs (an image per monitor, JPEG up to 1920 px wide, "Screenshot taken" notification; on the web a click opens it in the page with a tab per screen), uploaded offline-first after their time entry; Owner sees everyone's, a Member their own; deleting one with a reason cuts its block out of the time entry; kept 90 days.
 
 ### Fixed
 

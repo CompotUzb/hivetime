@@ -1449,14 +1449,20 @@ impl Worker {
     fn shoot(
         &mut self,
         now: i64,
-        capture: impl FnOnce() -> Option<Vec<u8>>,
+        capture: impl FnOnce() -> Option<Vec<Vec<u8>>>,
     ) -> Result<bool, ApiError> {
-        let Some(jpeg) = self.shot_due(now).then(capture).flatten() else {
+        let Some(monitors) = self.shot_due(now).then(capture).flatten() else {
             return Ok(false);
         };
         // An entry cut at an older heartbeat would leave this screenshot outside, and the server refuses it.
         self.store.beat(now).map_err(local)?;
-        self.store.add_screenshot(now, &jpeg).map_err(local)
+        // The shared moment is what makes them one screenshot on the web (Q189).
+        for jpeg in &monitors {
+            if !self.store.add_screenshot(now, jpeg).map_err(local)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn upload(&mut self) -> Result<(), ApiError> {
@@ -3425,7 +3431,7 @@ mod tests {
 
     /// Runs the worker's clock over `from..to` with a fake capture; the seconds a screenshot was saved at.
     fn shot_seconds(worker: &mut Worker, from: i64, to: i64, jpeg: Option<&[u8]>) -> Vec<i64> {
-        let capture = || jpeg.map(<[u8]>::to_vec);
+        let capture = || jpeg.map(|jpeg| vec![jpeg.to_vec()]);
         (from..to)
             .filter(|&second| worker.shoot(second, capture) == Ok(true))
             .collect()
@@ -3451,6 +3457,23 @@ mod tests {
         assert_eq!(stored(&app).unsynced_screenshots(None).unwrap(), vec![]);
         let files = fs::read_dir(db_path(&app).with_file_name("screenshots")).unwrap();
         assert_eq!(files.count(), 0);
+    }
+
+    #[test]
+    fn each_monitor_is_a_screenshot_of_the_same_moment() {
+        let app = tracking("two-monitors");
+        let mut worker = worker(&app);
+        worker.next_shot = Some((600, 1_100));
+        let monitors = || Some(vec![b"left".to_vec(), b"right".to_vec()]);
+        assert_eq!(worker.shoot(1_100, monitors), Ok(true));
+        let entry = app.store.entries().unwrap().remove(0).client_id;
+        let shots = stored(&app).unsynced_screenshots(Some(&entry)).unwrap();
+        let [left, right] = &shots[..] else {
+            panic!("{shots:?}");
+        };
+        assert_eq!(left.taken_at, right.taken_at);
+        assert_eq!(fs::read(&left.path).unwrap(), b"left");
+        assert_eq!(fs::read(&right.path).unwrap(), b"right");
     }
 
     #[test]
