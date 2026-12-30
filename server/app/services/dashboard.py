@@ -65,19 +65,22 @@ def _hour_pieces(entry: TimeEntry, start: datetime, stop: datetime) -> list[tupl
     return pieces
 
 
-def overview(session: Session, user: User, today: date) -> dict[str, Any]:
+def overview(session: Session, user: User, today: date, week: date | None = None) -> dict[str, Any]:
     """Collect what the Dashboard page shows: this week's and last week's hours per clock hour, and today's entries.
 
     Args:
         session: Database session.
         user: The logged-in user. An Owner gets the organization, a Member their own time.
-        today: The viewer's today; its Monday starts the week.
+        today: The viewer's today.
+        week: Any day of the week to show; defaults to today's week.
 
     Returns:
-        The viewer, the week's Monday, the hour pieces of both weeks, today's timesheet rows, who is tracking now
+        The viewer, the week's Monday, whether it is the current week, the hour pieces of both weeks, today's timesheet rows, who is tracking now
         and the latest screenshots in scope and of the viewer.
     """
-    monday = today - timedelta(days=today.weekday())
+    day = week or today
+    monday = day - timedelta(days=day.weekday())
+    current = monday <= today < monday + timedelta(days=7)
     week_start = datetime.combine(monday, time(), ENTRY_ZONE)
     start, stop = week_start - timedelta(days=7), week_start + timedelta(days=7)
     pieces: dict[tuple[Any, ...], list[float | None]] = {}
@@ -98,10 +101,12 @@ def overview(session: Session, user: User, today: date) -> dict[str, Any]:
                 "seconds": round((entry.stopped_at - entry.started_at).total_seconds()),
                 "running": time_entries.is_live(entry),
             })
-    shots = screenshots.list_screenshots(session, user, start, stop)
+    # Early in this week the latest screenshots are last week's; another week shows only its own.
+    shots = screenshots.list_screenshots(session, user, start if current else week_start, stop)
     return {
         "me": viewer(user),
         "week": monday.isoformat(),
+        "current": current,
         "today": today.isoformat(),
         "city": ENTRY_CITY,
         "pieces": [

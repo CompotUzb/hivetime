@@ -7,6 +7,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 ### Added
 
 - Choose the server on the login card: a small "Change server" link opens a field for your own server (Q177).
+- Dashboard: arrows to look at past weeks (Q190).
 - Live timers: the desktop app reports its running timer at Start and once a minute, so the Dashboard shows today's hours while you work and Team now shows who is tracking. Starting a timer on a second computer stops the first (Q185, Q186).
 - Update notice: the desktop app checks for a newer `vX.Y.Z` release at start and every 6 hours, and shows a notification plus a line with the update command (Q172).
 - The desktop app runs on Windows and macOS as well as Linux: idle time, activity %, screenshots and notifications on each (Q167, Q168). `hivetime.ps1` installs it on Windows; `hivetime.sh` also installs it on macOS as `~/Applications/hivetime.app` (Q170). CI checks all three systems (Q171).
