@@ -128,15 +128,21 @@ def _recent(shots: Sequence[Screenshot]) -> list[dict[str, Any]]:
         shots: Screenshots, oldest first, with their entry, user, task and activity loaded.
 
     Returns:
-        The latest six, newest first, each with its person, task, local date and time and block activity %.
+        The latest six moments, newest first, each with its person, task, local date and time, block activity % and
+        the ids of its images, one per monitor (Q189).
     """
+    moments: dict[tuple[int, datetime], list[Screenshot]] = {}
+    for shot in shots:
+        moments.setdefault((shot.entry_id, shot.taken_at), []).append(shot)
     recent = []
-    for shot in list(shots)[::-1][:RECENT_SHOTS]:
+    for images in list(moments.values())[::-1][:RECENT_SHOTS]:
+        shot = images[0]
         taken = shot.taken_at.astimezone(ENTRY_ZONE)
         recent.append({
             "id": shot.id, "user_id": shot.user_id, "person": label(shot.entry.user),
             "project": shot.entry.task.project.name, "task": shot.entry.task.name,
             "date": taken.date().isoformat(), "time": taken.strftime("%H:%M"), "percent": block_percent(shot),
+            "images": [image.id for image in images],
         })
     return recent
 
