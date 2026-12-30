@@ -1,14 +1,16 @@
-"""Server commands for whoever administers the server: create-owner, set-password and restore-member."""
+"""Server commands for whoever administers the server: create-owner, set-password, restore-member and move-to-postgres."""
 
 import argparse
 import getpass
 import re
 import sys
+from pathlib import Path
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db import engine
-from app.services import auth
+from app.services import auth, move
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -116,6 +118,26 @@ def restore_member(email: str) -> int:
     return 0
 
 
+def move_to_postgres(sqlite_file: Path) -> int:
+    """Copy the old SQLite file into the server's empty Postgres (Q60).
+
+    Args:
+        sqlite_file: The SQLite file, which is only read.
+
+    Returns:
+        The exit code: 0 when every row arrived, 1 when nothing was copied.
+    """
+    try:
+        copied = move.move_to_postgres(sqlite_file, engine)
+    except (move.CannotMove, SQLAlchemyError) as e:
+        print(f"{e}\nNothing was copied.", file=sys.stderr)
+        return 1
+    for table, count in copied.items():
+        print(f"{table}: {count}")
+    print(f"Every row is in Postgres. {sqlite_file} is unchanged; keep it as a backup.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run a server command.
 
@@ -134,12 +156,16 @@ def main(argv: list[str] | None = None) -> int:
     password.add_argument("--email", required=True)
     restore = commands.add_parser("restore-member", help="Undo the removal of a person, keeping their hours.")
     restore.add_argument("--email", required=True)
+    mover = commands.add_parser("move-to-postgres", help="Copy an old SQLite file into this server's empty Postgres.")
+    mover.add_argument("--from", dest="sqlite_file", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "create-owner":
         return create_owner(args.email, args.organization)
     if args.command == "set-password":
         return set_password(args.email)
-    return restore_member(args.email)
+    if args.command == "restore-member":
+        return restore_member(args.email)
+    return move_to_postgres(args.sqlite_file)
 
 
 if __name__ == "__main__":
