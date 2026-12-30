@@ -29,8 +29,16 @@ pub struct Organization {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct User {
     pub email: String,
+    pub name: Option<String>,
     pub role: Role,
     pub organization: Organization,
+}
+
+impl User {
+    /// What the app calls them: their name, or the email without one (Q200).
+    pub fn shown_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.email)
+    }
 }
 
 /// A task as `GET /api/projects` shows it inside its project.
@@ -261,10 +269,14 @@ fn get<T: DeserializeOwned>(server_url: &str, path: &str, token: &str) -> Result
     )
 }
 
+/// Names this device in the person's list of logins (Q196).
+const USER_AGENT: &str = concat!("hivetime/", env!("CARGO_PKG_VERSION"), " (Linux)");
+
 fn agent() -> ureq::Agent {
     // Statuses are read by hand so a 401 is told apart from a dead server.
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
+        .user_agent(USER_AGENT)
         .http_status_as_error(false);
     config.build().into()
 }
@@ -382,6 +394,29 @@ mod tests {
     }
 
     #[test]
+    fn login_names_the_app_and_the_system() {
+        let (url, server) = fake_server("200 OK", r#"{"token": "tok-123"}"#);
+        login(&url, "owner@example.com", "secret-pass").unwrap();
+        let head = server.join().unwrap().to_ascii_lowercase();
+        assert!(head.contains("user-agent: hivetime/"), "{head}");
+        assert!(head.contains("(linux)"), "{head}");
+    }
+
+    #[test]
+    fn a_user_without_a_name_shows_the_email() {
+        let user = |name: &str| -> User {
+            let json = format!(
+                r#"{{"email": "ada@example.com", {name} "role": "owner", "organization": {{"name": "Hive"}}}}"#
+            );
+            serde_json::from_str(&json).unwrap()
+        };
+        assert_eq!(user(r#""name": "Ada","#).shown_name(), "Ada");
+        assert_eq!(user(r#""name": null,"#).shown_name(), "ada@example.com");
+        // A server from before names.
+        assert_eq!(user("").shown_name(), "ada@example.com");
+    }
+
+    #[test]
     fn login_accepts_a_server_url_with_a_trailing_slash() {
         let (url, server) = fake_server("200 OK", r#"{"token": "tok-123"}"#);
         login(&format!("{url}/"), "owner@example.com", "secret-pass").unwrap();
@@ -431,6 +466,7 @@ mod tests {
             user,
             User {
                 email: "owner@example.com".into(),
+                name: None,
                 role: Role::Owner,
                 organization: Organization {
                     name: "Hive".into()

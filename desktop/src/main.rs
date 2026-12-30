@@ -732,8 +732,8 @@ impl App {
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            let (email, role) = match &self.user {
-                Some(user) => (user.email.clone(), format!("{:?}", user.role)),
+            let (name, role) = match &self.user {
+                Some(user) => (user.shown_name().to_owned(), format!("{:?}", user.role)),
                 None => (
                     self.config.account.clone().unwrap_or_default(),
                     String::new(),
@@ -758,7 +758,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(egui::Label::new(egui::RichText::new(email).size(13.0)).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(name).size(13.0)).truncate());
                     ui.label(egui::RichText::new(role).size(12.0).color(theme::MUTED));
                 });
             });
@@ -1866,6 +1866,7 @@ mod tests {
     fn user() -> User {
         User {
             email: "owner@example.com".into(),
+            name: None,
             role: Role::Owner,
             organization: Organization {
                 name: "Hive".into(),
