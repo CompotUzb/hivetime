@@ -1,12 +1,15 @@
 import { useState } from "react"
+import { Dialog } from "@base-ui/react/dialog"
 import {
   CaretDown,
   CaretRight,
   TrendDown,
   TrendUp,
+  XIcon,
 } from "@phosphor-icons/react"
 
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardAction,
@@ -31,6 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   activity,
   change,
@@ -206,6 +210,60 @@ export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
   )
 }
 
+const imageUrl = (id: number) => `/dashboard/screenshots/${id}/image`
+
+// One screenshot, large, over the page; a tab per monitor when there are more (Q189).
+function ShotViewer({ shot }: { shot: Shot }) {
+  return (
+    <Dialog.Portal>
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/80" />
+      <Dialog.Popup className="fixed inset-2 z-50 flex flex-col gap-3 rounded-lg border bg-popover p-3 text-xs outline-none sm:inset-6 sm:p-4">
+        <Tabs defaultValue={shot.images[0]} className="min-h-0 flex-1 gap-3">
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="m-0 truncate text-sm font-medium">
+                {taskName(shot.task)}
+                <span className="text-muted-foreground"> · {shot.project}</span>
+              </Dialog.Title>
+              <Dialog.Description className="m-0 truncate text-muted-foreground">
+                {shot.person} · {stamp(shot.date, shot.time)} · activity{" "}
+                {shot.percent === null ? "not measured" : `${shot.percent}%`}
+              </Dialog.Description>
+            </div>
+            {shot.images.length > 1 && (
+              <TabsList
+                aria-label="Screen"
+                className="order-last w-full sm:order-none sm:w-fit"
+              >
+                {shot.images.map((id, i) => (
+                  <TabsTrigger key={id} value={id} className="px-2.5">
+                    Screen {i + 1}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            )}
+            <Dialog.Close
+              render={<Button variant="ghost" size="icon" title="Close" />}
+            >
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </Dialog.Close>
+          </div>
+          {shot.images.map((id, i) => (
+            <TabsContent key={id} value={id} className="min-h-0">
+              <img
+                src={imageUrl(id)}
+                alt={`Screen ${i + 1} at ${shot.time}`}
+                className="size-full object-contain"
+              />
+            </TabsContent>
+          ))}
+        </Tabs>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  )
+}
+
 export function RecentActivity({ shots }: { shots: Shot[] }) {
   return (
     <Card>
@@ -225,32 +283,40 @@ export function RecentActivity({ shots }: { shots: Shot[] }) {
           <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 sm:grid-cols-3">
             {shots.map((s) => (
               <li key={s.id}>
-                <a
-                  href={`/dashboard/screenshots/${s.id}/image`}
-                  target="_blank"
-                  rel="noopener"
-                  aria-label={`Screenshot ${s.time}, ${s.person}, ${taskName(s.task)}, activity ${s.percent === null ? "not measured" : `${s.percent}%`}`}
-                  className="group/shot @container relative block aspect-[16/10] overflow-hidden rounded-md border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <img
-                    src={`/dashboard/screenshots/${s.id}/image`}
-                    alt=""
-                    loading="lazy"
-                    className="size-full object-cover"
-                  />
-                  {/* Dim with the pill and stamp on hover and keyboard focus (Q125). */}
-                  <span className="absolute inset-0 flex flex-col items-center justify-center bg-[#111111b3] opacity-0 transition-opacity duration-150 group-hover/shot:opacity-100 group-focus-visible/shot:opacity-100 motion-reduce:transition-none">
-                    <span className="rounded-full bg-background px-2.5 py-1 text-xs">
-                      View screen
+                <Dialog.Root>
+                  <Dialog.Trigger
+                    aria-label={`Screenshot ${s.time}, ${s.person}, ${taskName(s.task)}, activity ${s.percent === null ? "not measured" : `${s.percent}%`}`}
+                    className="group/shot @container relative block aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-md border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <img
+                      src={imageUrl(s.id)}
+                      alt=""
+                      loading="lazy"
+                      className="size-full object-cover"
+                    />
+                    {/* Dim with the pill and stamp on hover and keyboard focus (Q125). */}
+                    <span className="absolute inset-0 flex flex-col items-center justify-center bg-[#111111b3] opacity-0 transition-opacity duration-150 group-hover/shot:opacity-100 group-focus-visible/shot:opacity-100 motion-reduce:transition-none">
+                      <span className="rounded-full bg-background px-2.5 py-1 text-xs">
+                        View screen
+                      </span>
+                      <span className="absolute bottom-1.5 hidden font-mono text-[11px] whitespace-nowrap text-white @min-[11rem]:block">
+                        {stamp(s.date, s.time)}
+                      </span>
                     </span>
-                    <span className="absolute bottom-1.5 hidden font-mono text-[11px] whitespace-nowrap text-white @min-[11rem]:block">
-                      {stamp(s.date, s.time)}
-                    </span>
-                  </span>
-                  <Badge className="absolute top-1.5 right-1.5 font-mono">
-                    {s.percent === null ? "–" : `${s.percent}%`}
-                  </Badge>
-                </a>
+                    {s.images.length > 1 && (
+                      <Badge
+                        variant="secondary"
+                        className="absolute top-1.5 left-1.5"
+                      >
+                        {s.images.length} screens
+                      </Badge>
+                    )}
+                    <Badge className="absolute top-1.5 right-1.5 font-mono">
+                      {s.percent === null ? "–" : `${s.percent}%`}
+                    </Badge>
+                  </Dialog.Trigger>
+                  <ShotViewer shot={s} />
+                </Dialog.Root>
               </li>
             ))}
           </ul>
@@ -364,9 +430,7 @@ export function TeamNow({ rows }: { rows: LiveRow[] }) {
                 </span>
                 <span className="flex shrink-0 flex-col text-right font-mono">
                   <span className="text-primary">{hm(r.seconds)}</span>
-                  <span className="text-muted-foreground">
-                    since {r.since}
-                  </span>
+                  <span className="text-muted-foreground">since {r.since}</span>
                 </span>
               </li>
             ))}

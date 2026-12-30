@@ -42,6 +42,8 @@ export type Shot = {
   date: string
   time: string
   percent: number | null
+  // One image per monitor, left to right (Q189).
+  images: number[]
 }
 
 export type Data = {
