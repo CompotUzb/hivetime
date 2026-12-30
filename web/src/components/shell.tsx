@@ -147,7 +147,8 @@ export function Shell({
     <TooltipProvider>
       <SidebarProvider>
         <AppSidebar me={me} page={page} />
-        <SidebarInset>
+        {/* min-w-0: a wide table scrolls in its card instead of widening the page. */}
+        <SidebarInset className="min-w-0">
           {/* On phones the sidebar is a drawer, so its toggle gets a slim bar of its own (Q157). */}
           <div className="sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background px-4 md:hidden">
             <SidebarTrigger className="-ml-1" />
