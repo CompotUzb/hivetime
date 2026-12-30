@@ -3090,16 +3090,17 @@ mod tests {
     }
 
     #[test]
-    fn the_server_link_shows_the_address_and_opens_the_field() {
+    fn the_server_link_hides_the_address_and_opens_the_field() {
         let mut app = app("server-link", None);
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let card = login_card(&mut app, &ctx, vec![]);
         let link = card
             .iter()
-            .find(|(_, text)| text == "Server: http://127.0.0.1:9")
+            .find(|(_, text)| text == "Change server")
             .expect("no server link on the login card");
         assert!(!card.iter().any(|(_, text)| text == "Server"));
+        assert!(!card.iter().any(|(_, text)| text.contains("127.0.0.1")));
         let click = egui::accesskit::ActionRequest {
             action: egui::accesskit::Action::Click,
             target: link.0,
@@ -3115,7 +3116,7 @@ mod tests {
         let texts: Vec<_> = card.iter().map(|(_, text)| text.as_str()).collect();
         assert!(texts.contains(&"Server"), "{texts:?}");
         assert!(texts.contains(&"http://127.0.0.1:9"), "{texts:?}");
-        assert!(!texts.contains(&"Server: http://127.0.0.1:9"), "{texts:?}");
+        assert!(!texts.contains(&"Change server"), "{texts:?}");
     }
 
     #[test]
