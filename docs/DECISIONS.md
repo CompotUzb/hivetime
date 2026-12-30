@@ -178,6 +178,16 @@
 - Q188: Screenshots upload while the timer runs, right after a report. When the idle question drops minutes, the server deletes the screenshots taken in them.
 - Q189: One image per monitor, at most 1920 px wide (overturns "stitched into one image" and 1280 px in Q105: two monitors in one image were too small to read). The images of one moment share `taken_at` and count as one screenshot. A click opens it over the page, not in a new tab (changes Q119): a tab per screen, X, Esc or a click outside closes it.
 - Q190: The Dashboard opens other weeks with the Time page's arrows, the week in the address. Timesheet (today's entries) and Team now show on the current week only.
+- Q191: The person's avatar sits at the top right of every page and opens a menu with Profile and Log out. The email and Log out leave the sidebar (overturns the sidebar bottom of Q104).
+- Q192: A person has a name, which they edit themselves. It replaces the email on every page; without one the email shows.
+- Q193: The avatar is the person's initials in a circle. No photo for now.
+- Q194: The email is read-only: the desktop app keeps unsent time under it, so changing it would strand that time.
+- Q195: Changing the password asks for the current one and ends every other login. Tracked time stays on the laptop and uploads after the next login.
+- Q196: The Profile page lists the person's logins by device and can end one or all others. Logins from before devices were kept show as "Unknown device".
+- Q197: The Profile page shows hours this week, this month and all time, and this week's activity %, refreshed every minute.
+- Q198: The Owner opens anyone's profile from Members, view only: name, role and hours, never logins or the password. A Member sees only their own.
+- Q199: Left out for now: phone, bio, job title, language, light theme, notification settings, deleting your own account.
+- Q200: No Profile page in the desktop app; it shows the name instead of the email.
 - Q175: Narrows Q23: there is still no self-service password reset, but whoever administers the server can run `set-password`, which also ends all of that person's logins because a reset often follows a leak, and `restore-member`, which undoes a removal (Q30), keeps the past hours and brings back no old token. A removed person's password can be changed, but they stay removed until restored.
 - Q149: The server image builds `web/` in a node stage and serves it from `/web/dist` (`WEB_DIST`). The Jinja2 login form and its Dashboard link skip htmx boost so the React page always loads in full.
 - Redesign order: one tab (page) at a time, each grilled, built and merged before the next.

@@ -64,6 +64,8 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
+    # Shown instead of the email once the person sets it (Q192).
+    name: Mapped[str | None]
     password_hash: Mapped[str]
     role: Mapped[Role]
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"))
@@ -89,6 +91,8 @@ class Token(Base):
     token_hash: Mapped[str] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     user: Mapped[User] = relationship()
+    # What logged in, such as "Chrome on Linux"; null for logins from before this was kept (Q196).
+    device: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
