@@ -74,8 +74,8 @@ def overview(session: Session, user: User, today: date) -> dict[str, Any]:
         today: The viewer's today; its Monday starts the week.
 
     Returns:
-        The viewer, the week's Monday, the hour pieces of both weeks, today's timesheet rows and the latest
-        screenshots in scope and of the viewer.
+        The viewer, the week's Monday, the hour pieces of both weeks, today's timesheet rows, who is tracking now
+        and the latest screenshots in scope and of the viewer.
     """
     monday = today - timedelta(days=today.weekday())
     week_start = datetime.combine(monday, time(), ENTRY_ZONE)
@@ -96,6 +96,7 @@ def overview(session: Session, user: User, today: date) -> dict[str, Any]:
                 "user_id": entry.user_id, "person": who[1], "project": who[2], "task": who[3],
                 "start": begin.strftime("%H:%M"), "stop": end.strftime("%H:%M"),
                 "seconds": round((entry.stopped_at - entry.started_at).total_seconds()),
+                "running": time_entries.is_live(entry),
             })
     shots = screenshots.list_screenshots(session, user, start, stop)
     return {
@@ -109,6 +110,12 @@ def overview(session: Session, user: User, today: date) -> dict[str, Any]:
             for k, v in sorted(pieces.items(), key=lambda kv: (kv[0][4], kv[0][5], kv[0][6], kv[0][1]))
         ],
         "timesheet": timesheet[-TIMESHEET_ROWS:],
+        "team": [
+            {"user_id": e.user_id, "person": label(e.user), "project": e.task.project.name, "task": e.task.name,
+             "since": e.started_at.astimezone(ENTRY_ZONE).strftime("%H:%M"),
+             "seconds": round((e.stopped_at - e.started_at).total_seconds())}
+            for e in time_entries.list_live(session, user)
+        ],
         "shots": _recent(shots),
         "my_shots": _recent([shot for shot in shots if shot.user_id == user.id]),
     }

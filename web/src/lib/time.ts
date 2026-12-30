@@ -11,6 +11,7 @@ export type Entry = {
   start: string
   stop: string
   seconds: number
+  running: boolean
   activity: number | null
   days: { date: string; seconds: number }[]
 }

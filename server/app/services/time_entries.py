@@ -235,6 +235,21 @@ def list_entries(
     return session.scalars(entries.order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())).all()
 
 
+def list_live(session: Session, user: User) -> Sequence[TimeEntry]:
+    """List the time entries being tracked right now that a user may see.
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+
+    Returns:
+        The entries, longest running first, with their user, task and project loaded.
+    """
+    live = _visible(user).where(TimeEntry.running_at > datetime.now(UTC) - QUIET_AFTER)
+    live = live.options(selectinload(TimeEntry.user), selectinload(TimeEntry.task).selectinload(Task.project))
+    return session.scalars(live.order_by(TimeEntry.started_at, TimeEntry.id)).all()
+
+
 def _record(session: Session, user: User, entry: TimeEntry, action: ChangeAction, reason: str) -> TimeEntryChange:
     """Start a history row holding the entry's times before the change.
 

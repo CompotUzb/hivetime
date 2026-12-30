@@ -44,6 +44,7 @@ import {
   taskName,
   taskRows,
   type GroupKey,
+  type LiveRow,
   type Piece,
   type SheetRow,
   type Shot,
@@ -314,7 +315,11 @@ export function Timesheet({
                     {r.start}
                   </TableCell>
                   <TableCell className="text-right font-mono">
-                    {r.stop}
+                    {r.running ? (
+                      <span className="text-primary">Running</span>
+                    ) : (
+                      r.stop
+                    )}
                   </TableCell>
                   <TableCell className="text-right font-mono">
                     {hms(r.seconds)}
@@ -329,16 +334,44 @@ export function Timesheet({
   )
 }
 
-export function TeamNow() {
-  // Running timers reach the server with backend PR 6 (Q140); until then nobody shows here.
+export function TeamNow({ rows }: { rows: LiveRow[] }) {
   return (
     <Card className="flex-[1_1_240px]">
       <CardHeader>
         <CardTitle>Team now</CardTitle>
         <CardDescription>Who is tracking right now</CardDescription>
       </CardHeader>
-      <CardContent>
-        <Empty>Live timers show here once the desktop app reports them.</Empty>
+      <CardContent className="px-0">
+        {rows.length === 0 ? (
+          <Empty>Nobody is tracking right now.</Empty>
+        ) : (
+          <ul className="m-0 flex list-none flex-col p-0">
+            {rows.map((r) => (
+              <li
+                key={r.user_id}
+                className="flex items-center justify-between gap-3 border-b px-4 py-2.5 last:border-b-0"
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium" title={r.person}>
+                    {r.person}
+                  </span>
+                  <span
+                    className="truncate text-muted-foreground"
+                    title={`${taskName(r.task)} · ${r.project}`}
+                  >
+                    {taskName(r.task)} · {r.project}
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-col text-right font-mono">
+                  <span className="text-primary">{hm(r.seconds)}</span>
+                  <span className="text-muted-foreground">
+                    since {r.since}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   )

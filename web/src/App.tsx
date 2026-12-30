@@ -18,13 +18,24 @@ export function App() {
   const [everyone, setEveryone] = useState(true)
 
   useEffect(() => {
-    fetch("/dashboard/data")
-      .then(readData)
-      .then((body) => {
-        if (body) setData(body)
-        else window.location.href = "/login"
-      })
-      .catch(() => setFailed(true))
+    const load = () =>
+      fetch("/dashboard/data")
+        .then(readData)
+        .then((body) => {
+          if (body) setData(body)
+          else window.location.href = "/login"
+        })
+        // Once shown, a failed refresh keeps the last numbers; the next one tries again.
+        .catch(() => setFailed(true))
+    const refresh = () => document.hidden || load()
+    load()
+    // Running timers report once a minute (Q185).
+    const timer = setInterval(refresh, 60_000)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", refresh)
+    }
   }, [])
 
   if (!data)
@@ -80,7 +91,7 @@ export function App() {
           member={!owner}
           city={data.city}
         />
-        {all ? <TeamNow /> : <MyTasks pieces={pieces} />}
+        {all ? <TeamNow rows={data.team} /> : <MyTasks pieces={pieces} />}
       </div>
     </Shell>
   )
