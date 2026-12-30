@@ -31,6 +31,10 @@ class UserNotFound(Exception):
     """No user matches the given id or email."""
 
 
+class LoginNotFound(Exception):
+    """The person has no login with that id."""
+
+
 class NotRemoved(Exception):
     """The person to restore was never removed."""
 
@@ -113,13 +117,38 @@ def add_member(session: Session, owner: User, email: str, password: str) -> User
     return _add_user(session, email, password, Role.MEMBER, owner.organization)
 
 
-def login(session: Session, email: str, password: str) -> str:
+# First match wins: Edge and Opera also say Chrome, and every one of them says Safari.
+_BROWSERS = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+_SYSTEMS = (
+    ("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("Mac", "Mac"), ("Linux", "Linux"),
+)
+
+
+def device_name(user_agent: str | None) -> str | None:
+    """Name what a person logs in with, for their list of logins (Q196).
+
+    Args:
+        user_agent: The User-Agent header, if any.
+
+    Returns:
+        Such as "Chrome on Linux" or "Desktop app on Windows", or None when it is neither a browser nor the app.
+    """
+    agent = user_agent or ""
+    # Desktop apps from before they named themselves send their HTTP library's name.
+    program = "Desktop app" if agent.startswith(("hivetime/", "ureq/")) else None
+    program = program or next((name for mark, name in _BROWSERS if mark in agent), None)
+    system = next((name for mark, name in _SYSTEMS if mark in agent), None)
+    return f"{program} on {system}" if program and system else program
+
+
+def login(session: Session, email: str, password: str, user_agent: str | None = None) -> str:
     """Check an email and password and issue a login token.
 
     Args:
         session: Database session.
         email: Login email, already normalized.
         password: Plain password to check.
+        user_agent: The User-Agent header, to name the device.
 
     Returns:
         A new token. Only its hash is stored, so it cannot be shown again.
@@ -136,7 +165,7 @@ def login(session: Session, email: str, password: str) -> str:
         raise InvalidCredentials
     token = secrets.token_urlsafe(32)
     # shortcut: tokens never expire and cannot be revoked, add expiry (created_at is stored) and logout before the server leaves the tailnet.
-    session.add(Token(token_hash=_hash_token(token), user=user))
+    session.add(Token(token_hash=_hash_token(token), user=user, device=device_name(user_agent)))
     session.commit()
     return token
 
@@ -252,6 +281,38 @@ def rename(session: Session, user: User, name: str) -> None:
         name: The new name, already trimmed; empty to go back to the email.
     """
     user.name = name or None
+    session.commit()
+
+
+def list_logins(session: Session, user: User, token: str) -> list[tuple[Token, bool]]:
+    """List where a person is logged in (Q196).
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+        token: Their token in this browser, as the client sent it.
+
+    Returns:
+        This browser's login first, then the others newest first, each with whether it is this browser's.
+    """
+    current = _hash_token(token)
+    logins = session.scalars(select(Token).where(Token.user_id == user.id).order_by(Token.created_at.desc())).all()
+    return sorted(((x, x.token_hash == current) for x in logins), key=lambda pair: not pair[1])
+
+
+def end_login(session: Session, user: User, login_id: str) -> None:
+    """End one of a person's own logins.
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+        login_id: Hash of its token.
+
+    Raises:
+        LoginNotFound: If the person has no such login.
+    """
+    if session.execute(delete(Token).where(Token.user_id == user.id, Token.token_hash == login_id)).rowcount == 0:
+        raise LoginNotFound
     session.commit()
 
 

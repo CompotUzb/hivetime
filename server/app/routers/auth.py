@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, Header, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session
 
@@ -72,12 +72,17 @@ EMAIL_TAKEN: dict[int | str, dict[str, Any]] = {409: {"description": "The email 
     responses={401: {"description": "Wrong email or password."}},
     tags=["auth"],
 )
-def login(body: Login, session: Session = Depends(get_session)) -> dict[str, str]:
+def login(
+    body: Login,
+    user_agent: Annotated[str | None, Header(include_in_schema=False)] = None,
+    session: Session = Depends(get_session),
+) -> dict[str, str]:
     """Exchange an email and password for a token. Each login issues its own token.
 
     \f
     Args:
         body: Email and password.
+        user_agent: Names the device in the person's list of logins.
         session: Database session.
 
     Returns:
@@ -87,7 +92,7 @@ def login(body: Login, session: Session = Depends(get_session)) -> dict[str, str
         HTTPException: 401 if the email is unknown or the password is wrong.
     """
     try:
-        return {"token": auth.login(session, body.email, body.password)}
+        return {"token": auth.login(session, body.email, body.password, user_agent)}
     except auth.InvalidCredentials:
         raise HTTPException(401, "Invalid email or password") from None
 

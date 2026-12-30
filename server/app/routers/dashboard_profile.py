@@ -1,5 +1,6 @@
 """Profile page data and writes for the web app, behind the login cookie (Q191 to Q198)."""
 
+from datetime import UTC
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException
@@ -30,16 +31,30 @@ class PasswordChange(BaseModel):
 
 
 @router.get("")
-def profile_page(user: User = Depends(dashboard_user)) -> dict[str, Any]:
-    """Give the Profile page the viewer.
+def profile_page(
+    token: Annotated[str, Cookie()] = "",
+    user: User = Depends(dashboard_user),
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Give the Profile page the viewer and their logins.
 
     Args:
+        token: Login token of this browser.
         user: The logged-in user, from the cookie.
+        session: Database session.
 
     Returns:
         The page's data as JSON.
     """
-    return {"me": dashboard.viewer(user)}
+    return {
+        "me": dashboard.viewer(user),
+        "logins": [
+            # The hash can not log in, so it is safe as an id. created_at is in UTC.
+            {"id": x.token_hash, "device": x.device, "current": current,
+             "since": x.created_at.replace(tzinfo=UTC).astimezone(dashboard.ENTRY_ZONE).date().isoformat()}
+            for x, current in auth.list_logins(session, user, token)
+        ],
+    }
 
 
 @router.patch("")
@@ -82,3 +97,37 @@ def change_password(
         auth.change_password(session, user, token, body.current, body.new)
     except auth.InvalidCredentials:
         raise HTTPException(400, "The current password is wrong.") from None
+
+
+@router.delete("/logins", status_code=204)
+def end_other_logins(
+    token: Annotated[str, Cookie()] = "",
+    user: User = Depends(dashboard_user),
+    session: Session = Depends(get_session),
+) -> None:
+    """Log the viewer out everywhere but in this browser (Q196).
+
+    Args:
+        token: Login token of this browser, which stays.
+        user: The logged-in user, from the cookie.
+        session: Database session.
+    """
+    auth.end_other_logins(session, user, token)
+
+
+@router.delete("/logins/{login_id}", status_code=204)
+def end_login(login_id: str, user: User = Depends(dashboard_user), session: Session = Depends(get_session)) -> None:
+    """Log the viewer out on one device (Q196).
+
+    Args:
+        login_id: Id from the list of logins.
+        user: The logged-in user, from the cookie.
+        session: Database session.
+
+    Raises:
+        HTTPException: 404 if the viewer has no such login.
+    """
+    try:
+        auth.end_login(session, user, login_id)
+    except auth.LoginNotFound:
+        raise HTTPException(404, "This login has already ended.") from None

@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { passwordError } from "@/lib/members"
-import { shownName, type Me, type ProfileData } from "@/lib/profile"
+import { shownName, type Login, type Me, type ProfileData } from "@/lib/profile"
 import { request } from "@/lib/projects"
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -85,7 +85,13 @@ function NameCard({ me, onSaved }: { me: Me; onSaved: (me: Me) => void }) {
   )
 }
 
-function PasswordCard({ email }: { email: string }) {
+function PasswordCard({
+  email,
+  onChanged,
+}: {
+  email: string
+  onChanged: () => void
+}) {
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
   const [shown, setShown] = useState(false)
@@ -107,6 +113,7 @@ function PasswordCard({ email }: { email: string }) {
       setCurrent("")
       setNext("")
       setShown(false)
+      onChanged()
       setNote({
         text: "Password changed. Your other devices are logged out.",
         bad: false,
@@ -193,6 +200,111 @@ function PasswordCard({ email }: { email: string }) {
   )
 }
 
+const day = (date: string) =>
+  new Date(date).toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })
+
+function LoginsCard({
+  logins,
+  onChange,
+}: {
+  logins: Login[]
+  onChange: (logins: Login[]) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
+
+  async function end(path: string, left: Login[], done: string) {
+    setBusy(true)
+    setNote(null)
+    try {
+      await request<null>("DELETE", path)
+      onChange(left)
+      setNote({ text: done, bad: false })
+    } catch (e) {
+      setNote({ text: reason(e), bad: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const name = (login: Login) => login.device ?? "Unknown device"
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2 className="m-0">Where you&apos;re logged in</h2>
+        </CardTitle>
+        <CardDescription>
+          Log out a device you lost or no longer use. A timer running there
+          keeps its time on that computer.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-3">
+        <ul className="m-0 flex w-full list-none flex-col p-0">
+          {logins.map((login) => (
+            <li
+              key={login.id}
+              className="flex min-h-11 items-center justify-between gap-3 border-b py-1.5 text-xs last:border-b-0"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-medium">{name(login)}</span>
+                <span className="text-muted-foreground">
+                  since {day(login.since)}
+                </span>
+              </span>
+              {login.current ? (
+                <Badge variant="outline">This browser</Badge>
+              ) : (
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  aria-label={`Log out ${name(login)}, since ${day(login.since)}`}
+                  onClick={() =>
+                    end(
+                      `profile/logins/${login.id}`,
+                      logins.filter((x) => x.id !== login.id),
+                      `${name(login)} logged out.`
+                    )
+                  }
+                >
+                  Log out
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {logins.length > 2 && (
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              end(
+                "profile/logins",
+                logins.filter((x) => x.current),
+                "Every other device is logged out."
+              )
+            }
+          >
+            Log out everywhere else
+          </Button>
+        )}
+        <p
+          role={note?.bad ? "alert" : "status"}
+          className={`m-0 min-h-4 text-xs ${note?.bad ? "text-destructive" : "text-primary"}`}
+        >
+          {note?.text}
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
 export function ProfilePage() {
   const [data, setData] = useState<ProfileData | null>(null)
   const [failed, setFailed] = useState(false)
@@ -235,7 +347,16 @@ export function ProfilePage() {
         </div>
       </header>
       <NameCard me={me} onSaved={(saved) => setData({ ...data, me: saved })} />
-      <PasswordCard email={me.email} />
+      <PasswordCard
+        email={me.email}
+        onChanged={() =>
+          setData({ ...data, logins: data.logins.filter((x) => x.current) })
+        }
+      />
+      <LoginsCard
+        logins={data.logins}
+        onChange={(logins) => setData({ ...data, logins })}
+      />
     </Shell>
   )
 }
