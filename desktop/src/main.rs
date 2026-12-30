@@ -1449,14 +1449,20 @@ impl Worker {
     fn shoot(
         &mut self,
         now: i64,
-        capture: impl FnOnce() -> Option<Vec<u8>>,
+        capture: impl FnOnce() -> Option<Vec<Vec<u8>>>,
     ) -> Result<bool, ApiError> {
-        let Some(jpeg) = self.shot_due(now).then(capture).flatten() else {
+        let Some(monitors) = self.shot_due(now).then(capture).flatten() else {
             return Ok(false);
         };
         // An entry cut at an older heartbeat would leave this screenshot outside, and the server refuses it.
         self.store.beat(now).map_err(local)?;
-        self.store.add_screenshot(now, &jpeg).map_err(local)
+        // The shared moment is what makes them one screenshot on the web (Q189).
+        for jpeg in &monitors {
+            if !self.store.add_screenshot(now, jpeg).map_err(local)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn upload(&mut self) -> Result<(), ApiError> {
