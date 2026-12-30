@@ -260,8 +260,8 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_capture_is_shrunk_to_a_1280_px_wide_jpeg() {
-        let jpeg = shrink(&ppm(2_560, 720)).unwrap();
+    fn a_wide_capture_is_shrunk_to_a_1920_px_wide_jpeg() {
+        let jpeg = shrink(&ppm(3_840, 720)).unwrap();
         assert_eq!(&jpeg[..3], b"\xff\xd8\xff");
         let image = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((image.width(), image.height()), (WIDTH, 360));
@@ -291,27 +291,25 @@ mod tests {
     }
 
     #[test]
-    fn monitors_are_stitched_left_to_right() {
-        let left = RgbImage::from_pixel(4, 3, image::Rgb([1, 1, 1]));
-        let right = RgbImage::from_pixel(2, 5, image::Rgb([2, 2, 2]));
-        let both = stitch(vec![left, right]).unwrap();
-        assert_eq!((both.width(), both.height()), (6, 5));
-        assert_eq!(both.get_pixel(0, 0), &image::Rgb([1, 1, 1]));
-        assert_eq!(both.get_pixel(4, 4), &image::Rgb([2, 2, 2]));
-        // Below the shorter monitor stays black.
-        assert_eq!(both.get_pixel(0, 4), &image::Rgb([0, 0, 0]));
+    fn each_monitor_is_cut_out_of_the_whole_desktop() {
+        // A 2 px wide monitor at x = -2 beside a taller 3 px one at 0.
+        let mut desktop = RgbImage::from_pixel(5, 4, image::Rgb([2, 2, 2]));
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            desktop.put_pixel(x, y, image::Rgb([1, 1, 1]));
+        }
+        let [left, right] = &cut(&desktop, (-2, 0), &[(-2, 0, 2, 2), (0, 0, 3, 4)])[..] else {
+            panic!("not two monitors");
+        };
+        assert_eq!((left.width(), left.height()), (2, 2));
+        assert!(left.pixels().all(|pixel| pixel.0 == [1, 1, 1]));
+        assert_eq!((right.width(), right.height()), (3, 4));
+        assert!(right.pixels().all(|pixel| pixel.0 == [2, 2, 2]));
     }
 
     #[test]
-    fn no_monitors_is_no_image() {
-        assert_eq!(stitch(Vec::new()), None);
-    }
-
-    #[test]
-    fn a_wide_stitched_image_is_shrunk_like_a_capture() {
-        let wide = RgbImage::from_pixel(2_560, 720, image::Rgb([9, 9, 9]));
-        let image = image::load_from_memory(&finish(wide.into()).unwrap()).unwrap();
-        assert_eq!((image.width(), image.height()), (WIDTH, 360));
+    fn a_monitor_outside_the_capture_is_left_out() {
+        let desktop = RgbImage::new(4, 4);
+        assert_eq!(cut(&desktop, (0, 0), &[(4, 0, 4, 4), (0, 0, 0, 4)]), []);
     }
 
     /// Takes one real screenshot of this machine and shows the notification.
@@ -319,14 +317,15 @@ mod tests {
     #[test]
     #[ignore]
     fn real_capture() {
-        let jpeg = capture().expect("the capture tool captured nothing");
-        let image = image::load_from_memory(&jpeg).unwrap();
-        println!(
-            "JPEG {} bytes, {}x{}",
-            jpeg.len(),
-            image.width(),
-            image.height()
-        );
+        for jpeg in capture().expect("the capture tool captured nothing") {
+            let image = image::load_from_memory(&jpeg).unwrap();
+            println!(
+                "JPEG {} bytes, {}x{}",
+                jpeg.len(),
+                image.width(),
+                image.height()
+            );
+        }
         notify();
     }
 }
