@@ -47,3 +47,14 @@ First steps once it runs:
 Settings are in `server/.env.example`. Screenshots are kept in `screenshots/` beside the SQLite file unless `SCREENSHOTS_DIR` says otherwise. There is no sign-up: the Owner adds and removes Members on the Members page (or with `POST /api/members` and `DELETE /api/members/{id}`). Removing ends their login but keeps their hours.
 
 In Docker: `docker compose exec server python -m app.cli create-owner --email ... --organization ...`.
+
+### Forgotten passwords and removed people
+
+There is no self-service password reset. Whoever administers the server runs these in `server/`, or in Docker as above:
+
+```sh
+uv run python -m app.cli set-password --email bob@example.com     # asks the new password, ends all their logins
+uv run python -m app.cli restore-member --email bob@example.com   # undoes a removal, their past hours are kept
+```
+
+A restored person logs in with the password they last had. If it may have leaked, run `set-password` before `restore-member`.
