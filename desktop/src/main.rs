@@ -502,7 +502,7 @@ impl App {
         }
     }
 
-    /// The login card: logo, email, password and one Log in button and the server link.
+    /// The login card: logo, email, password and one Log in button and the Change server link.
     fn login_form(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let busy = self.pending.is_some();
         // Loaded outside memory_mut: load_texture takes the same context lock and would deadlock.
@@ -563,7 +563,7 @@ impl App {
                 let clicked = ui.vertical_centered(|ui| ui.add(button).clicked()).inner;
                 let mut opened = false;
                 if !self.server_open {
-                    let text = egui::RichText::new(format!("Server: {}", self.server))
+                    let text = egui::RichText::new("Change server")
                         .size(12.0)
                         .color(theme::MUTED);
                     let link = egui::Button::new(text).frame(false).truncate();
