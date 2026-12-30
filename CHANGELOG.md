@@ -7,7 +7,7 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 ### Added
 
 - Choose the server on the login card: a small "Change server" link opens a field for your own server (Q177).
-- Profile page, opened from your avatar at the top right: set your name, which replaces the email on every page (Q191 to Q193), and change your password, which logs out your other devices (Q195), and see where you're logged in and log out a device (Q196). It shows your hours this week, this month and in all (Q197). The Owner opens anyone's from Members (Q198).
+- Profile page, opened from your avatar at the top right: set your name, which replaces the email on every page (Q191 to Q193), and change your password, which logs out your other devices (Q195), and see where you're logged in and log out a device (Q196). It shows your hours this week, this month and in all (Q197). The Owner opens anyone's from Members (Q198). The desktop app shows your name too (Q200).
 - Dashboard: arrows to look at past weeks (Q190).
 - Live timers: the desktop app reports its running timer at Start and once a minute, so the Dashboard shows today's hours while you work and Team now shows who is tracking. Starting a timer on a second computer stops the first (Q185, Q186).
 - Update notice: the desktop app checks for a newer `vX.Y.Z` release at start and every 6 hours, and shows a notification plus a line with the update command (Q172).
