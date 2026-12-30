@@ -1,11 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import {
-  CaretLeft,
-  CaretRight,
-  PencilSimple,
-  Trash,
-} from "@phosphor-icons/react"
+import { PencilSimple, Trash } from "@phosphor-icons/react"
 
 import { Shell } from "@/components/shell"
 import { Button } from "@/components/ui/button"
@@ -33,6 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { WeekNav } from "@/components/week-nav"
 import { hms, taskName, weekRange } from "@/lib/dashboard"
 import { request } from "@/lib/projects"
 import {
@@ -42,7 +38,6 @@ import {
   daysNote,
   editBody,
   reasonError,
-  shiftWeek,
   toInput,
   weekParam,
   type Change,
@@ -560,27 +555,7 @@ export function TimePage() {
         </p>
       </header>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="Previous week"
-          title="Previous week"
-          onClick={() => open(shiftWeek(data.week, -1))}
-        >
-          <CaretLeft />
-        </Button>
-        <Button variant="outline" onClick={() => open(null)}>
-          This week
-        </Button>
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="Next week"
-          title="Next week"
-          onClick={() => open(shiftWeek(data.week, 1))}
-        >
-          <CaretRight />
-        </Button>
+        <WeekNav week={data.week} open={open} />
         {owner && (
           <Select
             items={choices}

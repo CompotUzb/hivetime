@@ -49,6 +49,7 @@ export type Shot = {
 export type Data = {
   me: { id: number; email: string; role: "owner" | "member"; organization: string }
   week: string
+  current: boolean
   today: string
   city: string
   pieces: Piece[]

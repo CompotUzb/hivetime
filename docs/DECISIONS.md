@@ -177,6 +177,7 @@
 - Q187: A migration gets a PR of its own, so the code that uses it can be reverted while the database stays as it is.
 - Q188: Screenshots upload while the timer runs, right after a report. When the idle question drops minutes, the server deletes the screenshots taken in them.
 - Q189: One image per monitor, at most 1920 px wide (overturns "stitched into one image" and 1280 px in Q105: two monitors in one image were too small to read). The images of one moment share `taken_at` and count as one screenshot. A click opens it over the page, not in a new tab (changes Q119): a tab per screen, X, Esc or a click outside closes it.
+- Q190: The Dashboard opens other weeks with the Time page's arrows, the week in the address. Timesheet (today's entries) and Team now show on the current week only.
 - Q175: Narrows Q23: there is still no self-service password reset, but whoever administers the server can run `set-password`, which also ends all of that person's logins because a reset often follows a leak, and `restore-member`, which undoes a removal (Q30), keeps the past hours and brings back no old token. A removed person's password can be changed, but they stay removed until restored.
 - Q149: The server image builds `web/` in a node stage and serves it from `/web/dist` (`WEB_DIST`). The Jinja2 login form and its Dashboard link skip htmx boost so the React page always loads in full.
 - Redesign order: one tab (page) at a time, each grilled, built and merged before the next.

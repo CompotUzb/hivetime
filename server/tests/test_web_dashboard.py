@@ -160,3 +160,43 @@ def test_a_member_gets_no_image_of_someone_elses_screenshot(client, owner, membe
     signed_in(client, MEMBER["email"], MEMBER["password"])
 
     assert client.get(f"/dashboard/screenshots/{shot['id']}/image").status_code == 404
+
+
+# Past weeks (Q190)
+
+
+def week_data(client, week):
+    response = client.get("/dashboard/data", params={"week": week}, follow_redirects=False)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_another_week_shows_its_own_hours_and_screenshots(client, owner, member, task):  # noqa: F811
+    entry_with_activity(client, member, task)
+    uploaded_shot(client, member)
+    signed_in(client)
+
+    body = week_data(client, "2026-12-10")
+
+    assert (body["week"], body["current"]) == ("2026-12-07", False)
+    assert sum(p["tracked"] for p in this_week(body)) == 5400
+    assert len(body["shots"]) == 1
+
+
+def test_another_week_leaves_out_screenshots_of_the_week_before(client, owner, member, task):  # noqa: F811
+    entry_with_activity(client, member, task)
+    uploaded_shot(client, member)
+    signed_in(client)
+
+    body = week_data(client, "2026-12-14")
+
+    assert this_week(body) == []
+    assert body["shots"] == []
+
+
+def test_asking_for_this_week_is_the_same_as_not_asking(client, owner):  # noqa: F811
+    signed_in(client)
+    plain = client.get("/dashboard/data").json()
+
+    assert plain["current"] is True
+    assert week_data(client, plain["week"]) == plain

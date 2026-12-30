@@ -130,7 +130,17 @@ function Spark({
   )
 }
 
-export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
+const weekWord = (current: boolean) => (current ? "this week" : "that week")
+
+export function Tiles({
+  pieces,
+  today,
+  current,
+}: {
+  pieces: Piece[]
+  today: number
+  current: boolean
+}) {
   const now = pieces.filter((p) => p.week === 0)
   const before = pieces.filter((p) => p.week === -1)
   const s = sum(now)
@@ -150,7 +160,7 @@ export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
       show: (v: number | null) => (v === null ? "not measured" : `${v}%`),
     },
     {
-      label: "Worked this week",
+      label: `Worked ${weekWord(current)}`,
       value: hms(s.tracked),
       change: change(s.tracked, b.tracked, hms),
       days: perDay((l) => sum(l).tracked),
@@ -182,7 +192,7 @@ export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
                     className={
                       t.change.up ? "text-primary" : "text-muted-foreground"
                     }
-                    aria-label={`${t.change.up ? "Up" : "Down"} ${t.change.text.slice(2)} from last week`}
+                    aria-label={`${t.change.up ? "Up" : "Down"} ${t.change.text.slice(2)} from the week before`}
                   >
                     {t.change.up ? (
                       <TrendUp data-icon="inline-start" />
@@ -264,7 +274,13 @@ function ShotViewer({ shot }: { shot: Shot }) {
   )
 }
 
-export function RecentActivity({ shots }: { shots: Shot[] }) {
+export function RecentActivity({
+  shots,
+  current,
+}: {
+  shots: Shot[]
+  current: boolean
+}) {
   return (
     <Card>
       <CardHeader>
@@ -276,8 +292,9 @@ export function RecentActivity({ shots }: { shots: Shot[] }) {
       <CardContent>
         {shots.length === 0 ? (
           <Empty>
-            No screenshots yet. They appear here once the desktop app takes
-            them.
+            {current
+              ? "No screenshots yet. They appear here once the desktop app takes them."
+              : "No screenshots that week."}
           </Empty>
         ) : (
           <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 sm:grid-cols-3">
@@ -441,17 +458,25 @@ export function TeamNow({ rows }: { rows: LiveRow[] }) {
   )
 }
 
-export function MyTasks({ pieces }: { pieces: Piece[] }) {
+export function MyTasks({
+  pieces,
+  current,
+}: {
+  pieces: Piece[]
+  current: boolean
+}) {
   const rows = taskRows(pieces.filter((p) => p.week === 0))
   return (
     <Card className="flex-[1_1_240px]">
       <CardHeader>
         <CardTitle>My tasks</CardTitle>
-        <CardDescription>What you worked on this week</CardDescription>
+        <CardDescription>
+          What you worked on {weekWord(current)}
+        </CardDescription>
       </CardHeader>
       <CardContent className="px-0">
         {rows.length === 0 ? (
-          <Empty>No tasks tracked this week.</Empty>
+          <Empty>No tasks tracked {weekWord(current)}.</Empty>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {rows.map((r) => (
@@ -738,18 +763,21 @@ export function ThisWeek(props: {
   everyone: boolean
   member: boolean
   city: string
+  current: boolean
 }) {
   const week = props.pieces.filter((p) => p.week === 0)
   return (
     <Card className="flex-[3_1_640px] pb-0">
       <CardHeader>
-        <CardTitle>This week</CardTitle>
+        <CardTitle>{props.current ? "This week" : "That week"}</CardTitle>
         <CardDescription>Every tracked hour, Monday to Sunday</CardDescription>
       </CardHeader>
       {week.length === 0 ? (
         <CardContent>
           <Empty>
-            No time tracked yet. People track with the hivetime desktop app.
+            {props.current
+              ? "No time tracked yet. People track with the hivetime desktop app."
+              : "No time tracked that week."}
           </Empty>
         </CardContent>
       ) : (
