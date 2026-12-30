@@ -2,8 +2,8 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, StringConstraints
+from fastapi import APIRouter, Cookie, Depends, HTTPException
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -20,6 +20,13 @@ class NameEdit(BaseModel):
 
     # No line breaks or other control characters: the name sits in one line everywhere.
     name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
+class PasswordChange(BaseModel):
+    """The password a person has and the one they want."""
+
+    current: str = Field(max_length=128)
+    new: str = Field(min_length=8, max_length=128)
 
 
 @router.get("")
@@ -51,3 +58,27 @@ def rename(
     """
     auth.rename(session, user, body.name)
     return dashboard.viewer(user)
+
+
+@router.post("/password", status_code=204)
+def change_password(
+    body: PasswordChange,
+    token: Annotated[str, Cookie()] = "",
+    user: User = Depends(dashboard_user),
+    session: Session = Depends(get_session),
+) -> None:
+    """Change the viewer's own password; their other logins end (Q195).
+
+    Args:
+        body: The current and the new password.
+        token: Login token of this browser, which stays.
+        user: The logged-in user, from the cookie.
+        session: Database session.
+
+    Raises:
+        HTTPException: 400 if the current password is wrong.
+    """
+    try:
+        auth.change_password(session, user, token, body.current, body.new)
+    except auth.InvalidCredentials:
+        raise HTTPException(400, "The current password is wrong.") from None

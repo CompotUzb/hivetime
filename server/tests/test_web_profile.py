@@ -1,7 +1,7 @@
 """Tests for the Profile page: its cookie routes under /dashboard/data/profile (Q191 to Q198)."""
 
 import pytest
-from test_auth import MEMBER
+from test_auth import MEMBER, OWNER, bearer, login, token_for
 from test_dashboard import signed_in
 
 # The fixtures are imported so pytest finds them in this module too.
@@ -75,3 +75,53 @@ def test_a_name_from_another_origin_is_refused(client, owner):  # noqa: F811
 
     assert write(client, "PATCH", PROFILE, origin="http://evil.example", name="Eve").status_code == 403
     assert profile(client)["me"]["name"] is None
+
+
+# The password (Q195)
+
+NEW_PASSWORD = "purple monkey"
+
+
+def change_password(client, current=OWNER["password"], new=NEW_PASSWORD, **more):
+    return write(client, "POST", f"{PROFILE}/password", current=current, new=new, **more)
+
+
+def test_a_new_password_ends_every_other_login(client, owner, member):  # noqa: F811
+    other = bearer(token_for(client))
+    signed_in(client)
+
+    assert change_password(client).status_code == 204
+
+    assert login(client).status_code == 401
+    assert login(client, password=NEW_PASSWORD).status_code == 200
+    assert client.get("/api/auth/me", headers=other).status_code == 401
+    # This browser and other people stay logged in.
+    assert profile(client)["me"]["email"] == OWNER["email"]
+    assert client.get("/api/auth/me", headers=member).status_code == 200
+
+
+def test_a_wrong_current_password_changes_nothing(client, owner):  # noqa: F811
+    signed_in(client)
+
+    response = change_password(client, current="wrong horse")
+
+    assert (response.status_code, response.json()["detail"]) == (400, "The current password is wrong.")
+    assert login(client).status_code == 200
+    assert client.get("/api/auth/me", headers=owner).status_code == 200
+
+
+def test_a_short_new_password_is_refused_without_repeating_it(client, owner):  # noqa: F811
+    signed_in(client)
+
+    response = change_password(client, new="pigeon")
+
+    assert response.status_code == 422
+    assert "pigeon" not in response.text and OWNER["password"] not in response.text
+    assert login(client).status_code == 200
+
+
+def test_the_password_needs_a_login_and_this_origin(client, owner):  # noqa: F811
+    assert change_password(client).status_code == 303
+    signed_in(client)
+    assert change_password(client, origin="http://evil.example").status_code == 403
+    assert login(client).status_code == 200
