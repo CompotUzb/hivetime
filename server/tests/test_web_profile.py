@@ -1,6 +1,8 @@
 """Tests for the Profile page: its cookie routes under /dashboard/data/profile (Q191 to Q198)."""
 
 import pytest
+from sqlalchemy import update
+from sqlalchemy.orm import Session
 from test_auth import MEMBER, OWNER, bearer, login, token_for
 from test_dashboard import signed_in
 
@@ -9,7 +11,9 @@ from test_projects import member, owner  # noqa: F401
 from test_time_entries import task, uploaded  # noqa: F401
 from test_web_projects import as_member, write
 
+from app.models import Token
 from app.routers import dashboard
+from app.services import auth
 
 PROFILE = "/dashboard/data/profile"
 
@@ -125,3 +129,81 @@ def test_the_password_needs_a_login_and_this_origin(client, owner):  # noqa: F81
     signed_in(client)
     assert change_password(client, origin="http://evil.example").status_code == 403
     assert login(client).status_code == 200
+
+
+# Logins (Q196)
+
+CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+
+
+@pytest.mark.parametrize(("agent", "device"), [
+    (CHROME, "Chrome on Linux"),
+    (f"{CHROME} Edg/143.0.0.0", "Edge on Linux"),
+    ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0", "Firefox on Windows"),
+    ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15",
+     "Safari on Mac"),
+    ("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Version/19.0 Mobile/15E148 Safari/604.1",
+     "Safari on iPhone"),
+    ("Mozilla/5.0 (Linux; Android 16; SM-S918B) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36",
+     "Chrome on Android"),
+    ("hivetime/0.1.0 (Linux)", "Desktop app on Linux"),
+    ("ureq/3.1.4", "Desktop app"),
+    ("curl/8.0", None),
+    (None, None),
+])
+def test_the_device_comes_from_the_user_agent(agent, device):
+    assert auth.device_name(agent) == device
+
+
+def test_the_profile_lists_only_my_logins_newest_first(client, owner, member):  # noqa: F811
+    client.post("/api/auth/login", json=OWNER | {"organization_name": None}, headers={"User-Agent": "hivetime/0.1.0 (Linux)"})
+    client.headers["User-Agent"] = CHROME
+    signed_in(client)
+
+    logins = profile(client)["logins"]
+
+    assert len(logins) == 3
+    assert (logins[0]["device"], logins[0]["current"]) == ("Chrome on Linux", True)
+    assert [x["current"] for x in logins[1:]] == [False, False]
+    assert "Desktop app on Linux" in [x["device"] for x in logins]
+    assert len(logins[0]["since"]) == 10
+
+
+def test_a_login_from_before_devices_has_none(client, owner, engine):  # noqa: F811
+    signed_in(client)
+    with Session(engine) as session:
+        session.execute(update(Token).values(device=None))
+        session.commit()
+
+    assert {x["device"] for x in profile(client)["logins"]} == {None}
+
+
+def test_ending_one_login_logs_out_that_device_only(client, owner):  # noqa: F811
+    second = bearer(token_for(client))
+    signed_in(client)
+    [oldest] = [x for x in profile(client)["logins"] if x["id"] == auth._hash_token(owner["Authorization"][7:])]
+
+    assert write(client, "DELETE", f"{PROFILE}/logins/{oldest['id']}").status_code == 204
+
+    assert client.get("/api/auth/me", headers=owner).status_code == 401
+    assert client.get("/api/auth/me", headers=second).status_code == 200
+    assert len(profile(client)["logins"]) == 2
+
+
+def test_another_persons_login_can_not_be_ended(client, owner, member):  # noqa: F811
+    signed_in(client)
+    theirs = auth._hash_token(member["Authorization"][7:])
+
+    assert write(client, "DELETE", f"{PROFILE}/logins/{theirs}").status_code == 404
+    assert client.get("/api/auth/me", headers=member).status_code == 200
+
+
+def test_ending_all_others_keeps_this_browser(client, owner, member):  # noqa: F811
+    signed_in(client)
+
+    assert write(client, "DELETE", f"{PROFILE}/logins").status_code == 204
+
+    [only] = profile(client)["logins"]
+    assert only["current"] is True
+    assert client.get("/api/auth/me", headers=owner).status_code == 401
+    assert client.get("/api/auth/me", headers=member).status_code == 200
