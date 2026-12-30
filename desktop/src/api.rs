@@ -141,6 +141,34 @@ pub fn upload_entry(server_url: &str, token: &str, entry: &TimeEntry) -> Result<
     read::<serde::de::IgnoredAny>(server_url, sent).map(|_| true)
 }
 
+/// What the server says about a reported entry.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Reported {
+    /// False when the entry has ended there: a later Start on another computer, or a change on the web (Q186).
+    pub running: bool,
+    /// UTC, like `2026-12-08T11:04:10Z`.
+    pub stopped_at: String,
+}
+
+/// Reports an entry whose timer still runs, `stopped_at` being now (Q185). None when the server does not take it.
+pub fn report_running(
+    server_url: &str,
+    token: &str,
+    entry: &TimeEntry,
+) -> Result<Option<Reported>, ApiError> {
+    let sent = agent()
+        .put(url(server_url, "/api/time-entries/running"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send_json(entry);
+    // An older server has no such route; the upload after Stop is what counts, and tells about a refusal.
+    if let Ok(response) = &sent
+        && matches!(response.status().as_u16(), 404 | 405 | 422)
+    {
+        return Ok(None);
+    }
+    read(server_url, sent).map(Some)
+}
+
 /// Uploads a screenshot as a multipart form, after its time entry. Sending it again is safe (one per `client_id`).
 ///
 /// `false` means the server will never take it: its entry is gone or was cut, or the file is.
@@ -510,6 +538,8 @@ mod tests {
 
     const STORED: &str = r#"{"id": 7, "client_id": "3e75626a-9aaa-4395-ad52-07bf974bb1e5", "user_id": 2, "task_id": 11, "started_at": "2026-12-08T11:00:00Z", "stopped_at": "2026-12-08T11:01:00Z"}"#;
 
+    const RUNNING: &str = r#"{"id": 7, "running": true, "stopped_at": "2026-12-08T11:01:00Z"}"#;
+
     fn entry() -> TimeEntry {
         TimeEntry {
             client_id: "3e75626a-9aaa-4395-ad52-07bf974bb1e5".into(),
@@ -540,6 +570,27 @@ mod tests {
                 "activity": null,
             })
         );
+    }
+
+    #[test]
+    fn report_running_says_whether_the_entry_goes_on() {
+        let (url, server) = fake_server("200 OK", RUNNING);
+        let reported = report_running(&url, "tok-123", &entry()).unwrap().unwrap();
+        assert!(reported.running);
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .starts_with("PUT /api/time-entries/running HTTP/1.1\r\n")
+        );
+    }
+
+    #[test]
+    fn report_running_is_skipped_by_a_server_without_it() {
+        for status in ["404 Not Found", "405 Method Not Allowed"] {
+            let (url, _server) = fake_server(status, r#"{"detail": "Method Not Allowed"}"#);
+            assert_eq!(report_running(&url, "tok-123", &entry()), Ok(None));
+        }
     }
 
     #[test]
