@@ -21,6 +21,8 @@ All notable changes, newest first. Versions follow SemVer; see `docs/RELEASING.m
 
 ### Fixed
 
+- The idle question closes when its time entry ends (Start, Stop, Log out or Quit) and keeps the idle time. A late answer no longer cuts the next entry to 1 second or gives it activity from before its start (Q173).
+- Time entries the server refused because of an activity block outside them now upload (Q173).
 - Web Dashboard: a server error shows "The Dashboard could not load" instead of sending a logged-in person to the login page again and again.
 - Screenshot uploads no longer answer 500 on a server run without Docker: files now go to `screenshots/` beside the SQLite file. Docker keeps `/data/screenshots`. A server outside Docker that did use `/data/screenshots` must set `SCREENSHOTS_DIR` to it.
 - A refused request no longer repeats what was sent: a too short password came back in the 422 answer of the login and members routes.
