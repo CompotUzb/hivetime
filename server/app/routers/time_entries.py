@@ -49,7 +49,7 @@ class Changes(BaseModel):
 
 
 class TimeEntryOut(BaseModel):
-    """A time entry as the API shows it, times in UTC."""
+    """A time entry as the API shows it, times in UTC. While `running`, `stopped_at` is the app's last report."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -59,6 +59,7 @@ class TimeEntryOut(BaseModel):
     task_id: int
     started_at: datetime
     stopped_at: datetime
+    running: bool
     activity_percent: int | None
 
 
@@ -80,7 +81,37 @@ class ChangeOut(BaseModel):
 
 
 NO_ENTRY: dict[int | str, dict[str, Any]] = {404: {"description": "You can see no such time entry."}}
+CHANGE_REFUSED = NO_ENTRY | {409: {"description": "The time entry is still running."}}
 BAD_TIMES = "A time entry must stop after it starts"
+RUNNING = "This time entry is still running. Stop the timer first."
+
+
+def _store(session: Session, user: User, body: Upload, running: bool) -> tuple[TimeEntry, bool]:
+    """Store an uploaded or reported entry and turn refusals into HTTP errors.
+
+    Args:
+        session: Database session.
+        user: The logged-in user who tracked the time.
+        body: The entry with the id the desktop app gave it.
+        running: Whether its timer still runs.
+
+    Returns:
+        The stored entry, and whether it is new.
+
+    Raises:
+        HTTPException: 404 if the user's organization has no such task, 422 if the stop is not after the start.
+    """
+    try:
+        activity = None if body.activity is None else [(b.block_start, b.active_seconds) for b in body.activity]
+        return time_entries.upload_entry(
+            session, user, body.client_id, body.task_id, body.started_at, body.stopped_at, activity, running
+        )
+    except TaskNotFound:
+        raise HTTPException(404, "Task not found") from None
+    except time_entries.StopNotAfterStart:
+        raise HTTPException(422, BAD_TIMES) from None
+    except time_entries.BadActivity as e:
+        raise HTTPException(422, str(e)) from None
 
 
 # The form feed ends the OpenAPI description so Args, Returns and Raises stay out of the API docs.
@@ -145,23 +176,37 @@ def upload_entry(
     Raises:
         HTTPException: 404 if the user's organization has no such task, 422 if the stop is not after the start.
     """
-    try:
-        activity = None if body.activity is None else [(b.block_start, b.active_seconds) for b in body.activity]
-        entry, created = time_entries.upload_entry(
-            session, user, body.client_id, body.task_id, body.started_at, body.stopped_at, activity
-        )
-    except TaskNotFound:
-        raise HTTPException(404, "Task not found") from None
-    except time_entries.StopNotAfterStart:
-        raise HTTPException(422, BAD_TIMES) from None
-    except time_entries.BadActivity as e:
-        raise HTTPException(422, str(e)) from None
+    entry, created = _store(session, user, body, running=False)
     if not created:
         response.status_code = 200
     return entry
 
 
-@router.patch("/{entry_id}", response_model=TimeEntryOut, responses=NO_ENTRY)
+@router.put("/running", response_model=TimeEntryOut, responses={404: {"description": "The organization has no such task."}})
+def report_running(
+    body: Upload, user: User = Depends(current_user), session: Session = Depends(get_session)
+) -> TimeEntry:
+    """Report a time entry whose timer still runs, at Start and then once a minute. `stopped_at` is now.
+
+    Upload the entry with `POST /api/time-entries` once the timer stops. When the answer says `running: false`, the
+    entry has ended here: the person started a later one, or it was edited or deleted. Stop the timer then.
+
+    \f
+    Args:
+        body: The entry so far.
+        user: The logged-in user who tracks the time.
+        session: Database session.
+
+    Returns:
+        The stored entry.
+
+    Raises:
+        HTTPException: 404 if the user's organization has no such task, 422 if the stop is not after the start.
+    """
+    return _store(session, user, body, running=True)[0]
+
+
+@router.patch("/{entry_id}", response_model=TimeEntryOut, responses=CHANGE_REFUSED)
 def edit_entry(
     entry_id: int, body: Changes, user: User = Depends(current_user), session: Session = Depends(get_session)
 ) -> TimeEntry:
@@ -178,18 +223,20 @@ def edit_entry(
         The changed entry.
 
     Raises:
-        HTTPException: 404 if the user can see no such entry, 422 if the stop would not be after the start.
+        HTTPException: 404 if the user can see no such entry, 409 if it is still running, 422 if the stop would not be after the start.
     """
     try:
         times = body.model_dump(exclude_none=True, exclude={"reason"})
         return time_entries.edit_entry(session, user, entry_id, times, body.reason)
     except time_entries.TimeEntryNotFound:
         raise HTTPException(404, "Time entry not found") from None
+    except time_entries.StillRunning:
+        raise HTTPException(409, RUNNING) from None
     except time_entries.StopNotAfterStart:
         raise HTTPException(422, BAD_TIMES) from None
 
 
-@router.delete("/{entry_id}", status_code=204, responses=NO_ENTRY)
+@router.delete("/{entry_id}", status_code=204, responses=CHANGE_REFUSED)
 def delete_entry(
     entry_id: int,
     reason: Annotated[Reason, Query()],
@@ -206,9 +253,11 @@ def delete_entry(
         session: Database session.
 
     Raises:
-        HTTPException: 404 if the user can see no such entry.
+        HTTPException: 404 if the user can see no such entry, 409 if it is still running.
     """
     try:
         time_entries.delete_entry(session, user, entry_id, reason)
     except time_entries.TimeEntryNotFound:
         raise HTTPException(404, "Time entry not found") from None
+    except time_entries.StillRunning:
+        raise HTTPException(409, RUNNING) from None

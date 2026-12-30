@@ -146,6 +146,15 @@ class TimeEntry(Base):
     activity: Mapped[list["ActivityBlock"]] = relationship(order_by="ActivityBlock.block_start")
 
     @property
+    def running(self) -> bool:
+        """Whether the desktop app has not finished the entry yet.
+
+        Returns:
+            True until the upload after Stop, an edit, a delete or a later Start ends it.
+        """
+        return self.running_at is not None
+
+    @property
     def activity_percent(self) -> int | None:
         """Share of the entry's seconds that had keyboard or mouse input.
 
