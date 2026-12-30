@@ -26,7 +26,8 @@ const entry = (
   start,
   stop,
   seconds: (Date.parse(`${stop}Z`) - Date.parse(`${start}Z`)) / 1000,
-  activity: null,
+  running: false,
+    activity: null,
   days: days.map(([date, seconds]) => ({ date, seconds })),
 })
 const plain = entry("2026-12-08T14:00:30", "2026-12-08T15:30:00", [

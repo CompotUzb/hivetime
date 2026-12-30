@@ -281,7 +281,13 @@ function EntryRow({
         </TableCell>
       )}
       <TableCell className="font-mono">{clock(entry.start, day)}</TableCell>
-      <TableCell className="font-mono">{clock(entry.stop, day)}</TableCell>
+      <TableCell className="font-mono">
+        {entry.running ? (
+          <span className="text-primary">Running</span>
+        ) : (
+          clock(entry.stop, day)
+        )}
+      </TableCell>
       <TableCell className="text-right font-mono">
         {hms(entry.seconds)}
       </TableCell>
@@ -289,7 +295,8 @@ function EntryRow({
         {entry.activity === null ? "–" : `${entry.activity}%`}
       </TableCell>
       <TableCell className="text-right">
-        <span className="inline-flex gap-1">
+        {/* A running entry can not be changed until it stops (Q75). */}
+        <span className={entry.running ? "hidden" : "inline-flex gap-1"}>
           <Button
             ref={editButton}
             variant="ghost"

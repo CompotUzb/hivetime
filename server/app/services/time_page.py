@@ -64,14 +64,14 @@ def _entry(entry: TimeEntry, start: datetime, stop: datetime) -> dict[str, Any]:
         stop: Moment the week ends.
 
     Returns:
-        Whose it is, its task, its local times, its whole length and its days in the week.
+        Whose it is, its task, its local times, its whole length, whether it still runs and its days in the week.
     """
     return {
         "id": entry.id, "user_id": entry.user_id, "person": dashboard.label(entry.user),
         "project": entry.task.project.name, "task": entry.task.name,
         "start": _on_entry_clock(entry.started_at), "stop": _on_entry_clock(entry.stopped_at),
         "seconds": round((entry.stopped_at - entry.started_at).total_seconds()),
-        "activity": entry.activity_percent, "days": _days(entry, start, stop),
+        "running": time_entries.is_live(entry), "activity": entry.activity_percent, "days": _days(entry, start, stop),
     }
 
 

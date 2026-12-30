@@ -20,6 +20,17 @@ export type SheetRow = {
   start: string
   stop: string
   seconds: number
+  running: boolean
+}
+
+// Someone tracking right now; seconds up to their app's last report, at most a minute old.
+export type LiveRow = {
+  user_id: number
+  person: string
+  project: string
+  task: string
+  since: string
+  seconds: number
 }
 
 export type Shot = {
@@ -40,6 +51,7 @@ export type Data = {
   city: string
   pieces: Piece[]
   timesheet: SheetRow[]
+  team: LiveRow[]
   shots: Shot[]
   my_shots: Shot[]
 }

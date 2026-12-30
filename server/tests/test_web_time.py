@@ -88,7 +88,7 @@ def test_an_entry_shows_on_the_same_clock_as_the_dashboard(client, owner, member
     assert body["entries"] == [{
         "id": entry["id"], "user_id": entry["user_id"], "person": MEMBER["email"], "project": "Website",
         "task": "Design", "start": "2026-12-08T14:00:30", "stop": "2026-12-08T15:30:00", "seconds": 5370,
-        "activity": None, "days": [{"date": "2026-12-08", "seconds": 5370}],
+        "running": False, "activity": None, "days": [{"date": "2026-12-08", "seconds": 5370}],
     }]
     [row] = client.get("/dashboard/data", params={"today": "2026-12-08"}).json()["timesheet"]
     assert (row["start"], row["stop"]) == ("14:00", "15:30")
