@@ -6,6 +6,7 @@ export type Entry = {
   id: number
   user_id: number
   person: string
+  project_id: number
   project: string
   task: string
   start: string
@@ -36,22 +37,29 @@ export type TimeData = {
   me: Data["me"]
   week: string
   today: string
+  now: string
   city: string
   people: { id: number; name: string }[]
   entries: Entry[]
   changes: Change[]
 }
 
-export function shiftWeek(week: string, weeks: number): string {
-  return new Date(Date.parse(week) + weeks * 7 * 86_400_000)
-    .toISOString()
-    .slice(0, 10)
+const DAY = 86_400_000
+
+export function shiftDay(date: string, days: number): string {
+  return new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10)
 }
 
-export function weekParam(search: string): string | null {
-  const week = new URLSearchParams(search).get("week") ?? ""
-  return /^\d{4}-\d{2}-\d{2}$/.test(week) && !Number.isNaN(Date.parse(week))
-    ? week
+export const shiftWeek = (week: string, weeks: number) =>
+  shiftDay(week, weeks * 7)
+
+export function dateParam(
+  search: string,
+  name: "date" | "week"
+): string | null {
+  const date = new URLSearchParams(search).get(name) ?? ""
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))
+    ? date
     : null
 }
 
@@ -85,6 +93,49 @@ export function dayGroups(entries: Entry[]): DayGroup[] {
     })
   return [...groups.values()].sort((a, b) => a.date.localeCompare(b.date))
 }
+
+// One day with every entry that touches it, also one that began the day before (Q202).
+export function dayGroup(entries: Entry[], date: string): DayGroup {
+  const part = (e: Entry) => e.days.find((d) => d.date === date)
+  const here = entries.filter(part)
+  const seconds = here.reduce((sum, e) => sum + part(e)!.seconds, 0)
+  return { date, seconds, entries: here }
+}
+
+// How far into a day a moment lies, in percent, kept inside the day.
+export function dayPercent(moment: string, date: string): number {
+  const percent = ((Date.parse(`${moment}Z`) - Date.parse(date)) / DAY) * 100
+  return Math.min(Math.max(percent, 0), 100)
+}
+
+export function barSpan(entry: Entry, date: string) {
+  const left = dayPercent(entry.start, date)
+  return { left, width: dayPercent(entry.stop, date) - left }
+}
+
+export function touchesDay(change: Change, date: string): boolean {
+  const on = (start: string | null, stop: string | null) =>
+    !!start && !!stop && start.slice(0, 10) <= date && stop.slice(0, 10) >= date
+  return (
+    on(change.old_start, change.old_stop) ||
+    on(change.new_start, change.new_stop)
+  )
+}
+
+const PROJECT_COLORS = [
+  "#6f9a10",
+  "#7a4fd0",
+  "#1f8a70",
+  "#c2571a",
+  "#2f74c0",
+  "#b03a76",
+  "#8a6d1f",
+  "#a34040",
+]
+
+// By id, so a project keeps its colour and the first eight all differ.
+export const projectColor = (projectId: number) =>
+  PROJECT_COLORS[projectId % PROJECT_COLORS.length]
 
 export function daysNote(entry: Entry): string | null {
   const here = entry.days.reduce((sum, d) => sum + d.seconds, 0)

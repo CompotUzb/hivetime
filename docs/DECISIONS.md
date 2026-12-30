@@ -188,6 +188,16 @@
 - Q198: The Owner opens anyone's profile from Members, view only: name, role and hours, never logins or the password. A Member sees only their own.
 - Q199: Left out for now: phone, bio, job title, language, light theme, notification settings, deleting your own account.
 - Q200: No Profile page in the desktop app; it shows the name instead of the email.
+- Q201: The Time page takes the layout of Hubstaff's "View & edit timesheets", because people know it, in our own theme. Each project has its own colour in the day's bar and its circle.
+- Q202: The Time page opens on one day (`?date=`), with a second view for the week (`?week=`). A calendar comes later. With everyone shown, each person has their own bar.
+- Q203: An entry's Actions are Edit, Split and Delete. Its duration and time open Edit too, in a window over the page.
+- Q204: Edit can change the project and task, with a reason, and the change history shows it (overturns the last limit of Q180).
+- Q205: Time can be added by hand: a Member for themselves, the Owner for anyone. It needs a reason, may not overlap that person's other time or lie in the future, and counts as Manual (overturns Q14).
+- Q206: No Idle column, because idle time is not stored; a 0% would mislead.
+- Q207: Checkboxes delete several entries or move them to another task, with one reason.
+- Q208: Times stay 24-hour on Tashkent's clock, with no timezone picker.
+- Q209: Left out: billing, Filters, the column picker and download. The person picker stays.
+- Q210: The server stays in Python. A Rust one was tried on a local branch and dropped: the memory it saves is not needed.
 - Q175: Narrows Q23: there is still no self-service password reset, but whoever administers the server can run `set-password`, which also ends all of that person's logins because a reset often follows a leak, and `restore-member`, which undoes a removal (Q30), keeps the past hours and brings back no old token. A removed person's password can be changed, but they stay removed until restored.
 - Q149: The server image builds `web/` in a node stage and serves it from `/web/dist` (`WEB_DIST`). The Jinja2 login form and its Dashboard link skip htmx boost so the React page always loads in full.
 - Redesign order: one tab (page) at a time, each grilled, built and merged before the next.

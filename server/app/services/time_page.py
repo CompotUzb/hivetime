@@ -1,6 +1,6 @@
 """The Time page: one week of time entries and their changes, on the entries' clock (Q180)."""
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -68,7 +68,7 @@ def _entry(entry: TimeEntry, start: datetime, stop: datetime) -> dict[str, Any]:
     """
     return {
         "id": entry.id, "user_id": entry.user_id, "person": dashboard.label(entry.user),
-        "project": entry.task.project.name, "task": entry.task.name,
+        "project_id": entry.task.project_id, "project": entry.task.project.name, "task": entry.task.name,
         "start": _on_entry_clock(entry.started_at), "stop": _on_entry_clock(entry.stopped_at),
         "seconds": round((entry.stopped_at - entry.started_at).total_seconds()),
         "running": time_entries.is_live(entry), "activity": entry.activity_percent, "days": _days(entry, start, stop),
@@ -103,7 +103,7 @@ def week(session: Session, user: User, day: date) -> dict[str, Any]:
         day: Any day of the week.
 
     Returns:
-        The viewer, the week's Monday, today, the people an Owner can filter by, the entries that touch the week,
+        The viewer, the week's Monday, today and the time now, the people an Owner can filter by, the entries that touch the week,
         oldest first, and the changes to its time, newest first.
     """
     monday = day - timedelta(days=day.weekday())
@@ -114,6 +114,7 @@ def week(session: Session, user: User, day: date) -> dict[str, Any]:
         "me": dashboard.viewer(user),
         "week": monday.isoformat(),
         "today": dashboard.local_today().isoformat(),
+        "now": _on_entry_clock(datetime.now(UTC)),
         "city": ENTRY_CITY,
         "people": [{"id": person.id, "name": dashboard.label(person)} for person in people],
         "entries": [_entry(e, start, stop) for e in reversed(time_entries.list_entries(session, user, start, stop))],

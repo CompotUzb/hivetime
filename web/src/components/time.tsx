@@ -28,18 +28,25 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { WeekNav } from "@/components/week-nav"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DayNav, WeekNav } from "@/components/week-nav"
 import { hms, taskName, weekRange } from "@/lib/dashboard"
 import { request } from "@/lib/projects"
 import {
+  barSpan,
   clock,
+  dateParam,
+  dayGroup,
   dayGroups,
   dayName,
+  dayPercent,
   daysNote,
   editBody,
   reasonError,
+  projectColor,
+  shiftWeek,
   toInput,
-  weekParam,
+  touchesDay,
   type Change,
   type DayGroup,
   type Draft,
@@ -239,7 +246,7 @@ function EntryRow({
   if (mode)
     return (
       <TableRow>
-        <TableCell colSpan={people ? 7 : 6} className="whitespace-normal">
+        <TableCell colSpan={people ? 6 : 5} className="whitespace-normal">
           <EntryForm
             entry={entry}
             mode={mode}
@@ -265,29 +272,40 @@ function EntryRow({
 
   return (
     <TableRow>
-      <TableCell className="w-full min-w-40 wrap-anywhere whitespace-normal">
-        {taskName(entry.task)}
-        <span className="block text-muted-foreground">{entry.project}</span>
-        {note && <span className="block text-muted-foreground">{note}</span>}
+      <TableCell className="w-full min-w-48 wrap-anywhere whitespace-normal">
+        <span className="flex items-center gap-3">
+          <span
+            aria-hidden
+            className="grid size-8 shrink-0 place-items-center rounded-full font-medium text-white"
+            style={{ background: projectColor(entry.project_id) }}
+          >
+            {[...entry.project][0]?.toUpperCase()}
+          </span>
+          <span className="min-w-0">
+            <span className="font-medium">{entry.project}</span>
+            <span className="block">{taskName(entry.task)}</span>
+            {note && (
+              <span className="block text-muted-foreground">{note}</span>
+            )}
+          </span>
+        </span>
       </TableCell>
       {people && (
         <TableCell className="max-w-48 truncate" title={entry.person}>
           {entry.person}
         </TableCell>
       )}
-      <TableCell className="font-mono">{clock(entry.start, day)}</TableCell>
       <TableCell className="font-mono">
+        {entry.activity === null ? "–" : `${entry.activity}%`}
+      </TableCell>
+      <TableCell className="font-mono">{hms(entry.seconds)}</TableCell>
+      <TableCell className="font-mono">
+        {clock(entry.start, day)} -{" "}
         {entry.running ? (
           <span className="text-primary">Running</span>
         ) : (
           clock(entry.stop, day)
         )}
-      </TableCell>
-      <TableCell className="text-right font-mono">
-        {hms(entry.seconds)}
-      </TableCell>
-      <TableCell className="text-right font-mono">
-        {entry.activity === null ? "–" : `${entry.activity}%`}
       </TableCell>
       <TableCell className="text-right">
         {/* A running entry can not be changed until it stops (Q75). */}
@@ -318,12 +336,41 @@ function EntryRow({
   )
 }
 
-function DayCard({
-  group,
-  people,
-  city,
-  ...actions
-}: { group: DayGroup; people: boolean; city: string } & Actions) {
+type DayProps = { group: DayGroup; people: boolean; city: string } & Actions
+
+function EntryTable({ group, people, city, ...actions }: DayProps) {
+  return (
+    <Table className={EDGE_CELLS}>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Project</TableHead>
+          {people && <TableHead>Person</TableHead>}
+          <TableHead>Activity</TableHead>
+          <TableHead>Duration</TableHead>
+          <TableHead>Time</TableHead>
+          <TableHead>
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {group.entries.map((entry) => (
+          <EntryRow
+            key={entry.id}
+            entry={entry}
+            day={group.date}
+            people={people}
+            city={city}
+            {...actions}
+          />
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+function DayCard(props: DayProps) {
+  const { group } = props
   return (
     <Card>
       <CardHeader>
@@ -341,36 +388,121 @@ function DayCard({
             Continues from an entry of an earlier day.
           </p>
         ) : (
-          <Table className={EDGE_CELLS}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Task</TableHead>
-                {people && <TableHead>Person</TableHead>}
-                <TableHead>Start</TableHead>
-                <TableHead>Stop</TableHead>
-                <TableHead className="text-right">Duration</TableHead>
-                <TableHead className="text-right">Activity</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {group.entries.map((entry) => (
-                <EntryRow
-                  key={entry.id}
-                  entry={entry}
-                  day={group.date}
-                  people={people}
-                  city={city}
-                  {...actions}
-                />
-              ))}
-            </TableBody>
-          </Table>
+          <EntryTable {...props} />
         )}
       </CardContent>
     </Card>
+  )
+}
+
+// One day from midnight to midnight, each entry in its project's colour. `now` is null on another day than today.
+function DayBar({
+  entries,
+  date,
+  now,
+}: {
+  entries: Entry[]
+  date: string
+  now: string | null
+}) {
+  const label = (e: Entry) =>
+    `${e.project}, ${taskName(e.task)}, ${clock(e.start, date)} to ${e.running ? "now" : clock(e.stop, date)}`
+  return (
+    <div
+      role="img"
+      aria-label={`Tracked: ${entries.map(label).join("; ") || "nothing"}`}
+      className="relative h-4 rounded-full bg-muted"
+    >
+      {now && (
+        <span
+          className="absolute inset-y-0 right-0 rounded-r-full bg-foreground/15"
+          style={{ left: `${dayPercent(now, date)}%` }}
+        />
+      )}
+      {entries.map((entry) => {
+        const { left, width } = barSpan(entry, date)
+        return (
+          <span
+            key={entry.id}
+            title={label(entry)}
+            className="absolute inset-y-0 min-w-0.5 rounded-full"
+            style={{
+              left: `${left}%`,
+              width: `${width}%`,
+              background: projectColor(entry.project_id),
+            }}
+          />
+        )
+      })}
+      {now && (
+        <span
+          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 bg-foreground/70"
+          style={{ left: `${dayPercent(now, date)}%` }}
+        />
+      )}
+    </div>
+  )
+}
+
+function DayView({
+  now,
+  today,
+  ...props
+}: DayProps & { now: string; today: string }) {
+  const { group, people } = props
+  const { date, entries } = group
+  const isToday = date === today
+  // A bar per person: two people's time would lie on top of each other.
+  const persons = people
+    ? [...new Map(entries.map((e) => [e.user_id, e.person]))]
+    : []
+  const bar = (rows: Entry[]) => (
+    <DayBar entries={rows} date={date} now={isToday ? now : null} />
+  )
+  return (
+    <>
+      <section className="flex flex-col gap-3">
+        <h2 className="m-0 text-lg font-medium">
+          {isToday ? "Today" : dayName(date)}:{" "}
+          <span className="font-mono">{hms(group.seconds)}</span>
+        </h2>
+        {persons.length > 1
+          ? persons.map(([id, person]) => (
+              <div key={id} className="flex flex-col gap-1.5">
+                <span className="truncate text-xs text-muted-foreground">
+                  {person}
+                </span>
+                {bar(entries.filter((e) => e.user_id === id))}
+              </div>
+            ))
+          : bar(entries)}
+        <div
+          aria-hidden
+          className="relative h-4 font-mono text-xs text-muted-foreground"
+        >
+          {[6, 12, 18].map((hour) => (
+            <span
+              key={hour}
+              className="absolute -translate-x-1/2"
+              style={{ left: `${(hour / 24) * 100}%` }}
+            >
+              {String(hour).padStart(2, "0")}:00
+            </span>
+          ))}
+        </div>
+      </section>
+      <Card>
+        <CardContent className="px-0">
+          {entries.length > 0 ? (
+            <EntryTable {...props} />
+          ) : (
+            <p className="m-0 py-6 text-center text-xs text-muted-foreground">
+              No time tracked on this day.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </>
   )
 }
 
@@ -378,7 +510,15 @@ function span(start: string, stop: string): string {
   return `${clock(start)} to ${clock(stop, start.slice(0, 10))}`
 }
 
-function Changes({ changes, people }: { changes: Change[]; people: boolean }) {
+function Changes({
+  changes,
+  people,
+  period,
+}: {
+  changes: Change[]
+  people: boolean
+  period: string
+}) {
   return (
     <Card>
       <CardHeader>
@@ -386,13 +526,13 @@ function Changes({ changes, people }: { changes: Change[]; people: boolean }) {
           <h2 className="m-0">Changes</h2>
         </CardTitle>
         <CardDescription>
-          Edits and deletes of this week&apos;s time, newest first
+          Edits and deletes of this {period}&apos;s time, newest first
         </CardDescription>
       </CardHeader>
       <CardContent className="px-0">
         {changes.length === 0 ? (
           <p className="m-0 px-4 py-2 text-xs text-muted-foreground">
-            No changes to this week&apos;s time.
+            No changes to this {period}&apos;s time.
           </p>
         ) : (
           <Table className={EDGE_CELLS}>
@@ -445,13 +585,18 @@ function Changes({ changes, people }: { changes: Change[]; people: boolean }) {
   )
 }
 
-const load = (week: string | null) =>
-  request<TimeData>("GET", week ? `time?week=${week}` : "time")
+// Any day opens the week it is in; null opens this week.
+const load = (day: string | null) =>
+  request<TimeData>("GET", day ? `time?week=${day}` : "time")
+
+type View = "day" | "week"
 
 const EVERYONE = "everyone"
 
 export function TimePage() {
   const [data, setData] = useState<TimeData | null>(null)
+  // The day shown, or null for the whole week. An address with ?week= opens the week.
+  const [date, setDate] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [person, setPerson] = useState(EVERYONE)
   const [status, setStatus] = useState("")
@@ -460,8 +605,14 @@ export function TimePage() {
   const latest = useRef(0)
 
   useEffect(() => {
-    load(weekParam(window.location.search))
-      .then(setData)
+    const { search } = window.location
+    const week = dateParam(search, "week")
+    const day = dateParam(search, "date")
+    load(week ?? day)
+      .then((fresh) => {
+        setData(fresh)
+        setDate(week ? null : (day ?? fresh.today))
+      })
       .catch(() =>
         setError("The Time page could not load. Reload the page to try again.")
       )
@@ -478,23 +629,28 @@ export function TimePage() {
     )
 
   // Null when a newer load took over.
-  async function show(week: string | null): Promise<TimeData | null> {
+  async function show(day: string | null): Promise<TimeData | null> {
     const turn = ++latest.current
-    const fresh = await load(week)
+    const fresh = await load(day)
     if (turn !== latest.current) return null
     setData(fresh)
     setError(null)
     return fresh
   }
 
-  async function open(week: string | null) {
+  // Null opens today or this week.
+  async function open(view: View, day: string | null) {
     setStatus("")
     try {
-      const fresh = await show(week)
-      // In the address, so a reload stays on the week.
-      if (fresh) window.history.replaceState(null, "", `?week=${fresh.week}`)
+      const fresh = await show(day)
+      if (!fresh) return
+      const shown = view === "day" ? (day ?? fresh.today) : null
+      setDate(shown)
+      // In the address, so a reload stays there.
+      const address = shown ? `?date=${shown}` : `?week=${fresh.week}`
+      window.history.replaceState(null, "", address)
     } catch {
-      setError("This week could not load. Try again.")
+      setError(`This ${view} could not load. Try again.`)
     }
   }
 
@@ -504,18 +660,22 @@ export function TimePage() {
       setStatus(done(await show(data!.week)))
     } catch {
       setStatus(done(null))
-      setError("Saved, but the week could not load again. Reload the page.")
+      setError("Saved, but the page could not load again. Reload the page.")
     }
     // The row may be gone or on another day, so keyboard focus goes to the page title.
     title.current?.focus()
   }
 
+  const view: View = date ? "day" : "week"
+  const shownEntries = ({ entries }: TimeData) =>
+    date ? dayGroup(entries, date).entries : entries
+
   const actions: Actions = {
     editEntry: async (entry, body) => {
       await request("PATCH", `time/${entry.id}`, body)
       await saved((fresh) =>
-        fresh && !fresh.entries.some((e) => e.id === entry.id)
-          ? `${taskName(entry.task)} saved. It is now in another week.`
+        fresh && !shownEntries(fresh).some((e) => e.id === entry.id)
+          ? `${taskName(entry.task)} saved. It is now on another ${view}.`
           : `${taskName(entry.task)} saved.`
       )
     },
@@ -530,7 +690,8 @@ export function TimePage() {
     person === EVERYONE
       ? rows
       : rows.filter((r) => String(r.user_id) === person)
-  const groups = dayGroups(mine(data.entries))
+  const entries = mine(data.entries)
+  const groups = date ? [dayGroup(entries, date)] : dayGroups(entries)
   const people = owner && person === EVERYONE
   const choices = [
     { value: EVERYONE, label: "Everyone" },
@@ -548,14 +709,37 @@ export function TimePage() {
           Time
         </h1>
         <p className="m-0 text-sm text-muted-foreground">
-          {weekRange(data.week)} · times on {data.city}&apos;s clock
+          {date ? dayName(date) : weekRange(data.week)} · times on {data.city}
+          &apos;s clock
         </p>
         <p role="status" className="m-0 min-h-4 text-xs text-primary">
           {status}
         </p>
       </header>
       <div className="flex flex-wrap items-center gap-2">
-        <WeekNav week={data.week} open={open} />
+        <Tabs
+          value={view}
+          // From a week, its own today or Monday; from a day, the week around it.
+          onValueChange={(v: View) => {
+            const { week, today } = data
+            const inWeek = today >= week && today < shiftWeek(week, 1)
+            open(v, v === "week" ? date : inWeek ? today : week)
+          }}
+        >
+          <TabsList aria-label="View">
+            <TabsTrigger value="day" className="px-3">
+              Daily
+            </TabsTrigger>
+            <TabsTrigger value="week" className="px-3">
+              Weekly
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {date ? (
+          <DayNav date={date} open={(day) => open("day", day)} />
+        ) : (
+          <WeekNav week={data.week} open={(week) => open("week", week)} />
+        )}
         {owner && (
           <Select
             items={choices}
@@ -574,19 +758,32 @@ export function TimePage() {
             </SelectContent>
           </Select>
         )}
-        <span className="ml-auto text-sm">
-          Tracked{" "}
-          <span className="font-mono">
-            {hms(groups.reduce((sum, g) => sum + g.seconds, 0))}
+        {!date && (
+          <span className="ml-auto text-sm">
+            Tracked{" "}
+            <span className="font-mono">
+              {hms(groups.reduce((sum, g) => sum + g.seconds, 0))}
+            </span>
           </span>
-        </span>
+        )}
       </div>
       {error && (
         <p role="alert" className="m-0 text-xs text-destructive">
           {error}
         </p>
       )}
-      {groups.length > 0 ? (
+      {date ? (
+        <DayView
+          // The day in the key closes a form left open on another day.
+          key={date}
+          group={groups[0]}
+          now={data.now}
+          today={data.today}
+          people={people}
+          city={data.city}
+          {...actions}
+        />
+      ) : groups.length > 0 ? (
         groups.map((group) => (
           <DayCard
             // The week in the key closes a form left open on another week.
@@ -607,7 +804,11 @@ export function TimePage() {
           </CardContent>
         </Card>
       )}
-      <Changes changes={mine(data.changes)} people={people} />
+      <Changes
+        changes={mine(data.changes).filter((c) => !date || touchesDay(c, date))}
+        people={people}
+        period={view}
+      />
     </Shell>
   )
 }

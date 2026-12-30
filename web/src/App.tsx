@@ -12,14 +12,16 @@ import { Shell } from "@/components/shell"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WeekNav } from "@/components/week-nav"
 import { dayIndex, readData, weekRange, type Data } from "@/lib/dashboard"
-import { weekParam } from "@/lib/time"
+import { dateParam } from "@/lib/time"
 
 export function App() {
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
   const [everyone, setEveryone] = useState(true)
 
-  const [week, setWeek] = useState(() => weekParam(window.location.search))
+  const [week, setWeek] = useState(() =>
+    dateParam(window.location.search, "week")
+  )
   // Counts the loads, so a slow answer never replaces the week asked for after it.
   const loads = useRef(0)
 
