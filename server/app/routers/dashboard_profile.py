@@ -32,24 +32,36 @@ class PasswordChange(BaseModel):
 
 @router.get("")
 def profile_page(
+    person: int | None = None,
     token: Annotated[str, Cookie()] = "",
     user: User = Depends(dashboard_user),
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
-    """Give the Profile page the viewer, their hours and their logins.
+    """Give the Profile page a person and their hours, and the viewer's own logins.
 
     Args:
+        person: Id of another person, for the Owner; the viewer without one (Q198).
         token: Login token of this browser.
         user: The logged-in user, from the cookie.
         session: Database session.
 
     Returns:
-        The page's data as JSON.
+        The page's data as JSON; the logins are None on someone else's page.
+
+    Raises:
+        HTTPException: 403 if a Member opens someone else, 404 if there is no such person.
     """
+    try:
+        shown = auth.get_profile(session, user, person)
+    except auth.NotYourProfile:
+        raise HTTPException(403, "Only the Owner opens other profiles.") from None
+    except auth.UserNotFound:
+        raise HTTPException(404, "This person is not in your organization.") from None
     return {
         "me": dashboard.viewer(user),
-        "hours": dashboard.person_hours(session, user, user),
-        "logins": [
+        "person": dashboard.viewer(shown),
+        "hours": dashboard.person_hours(session, user, shown),
+        "logins": None if shown is not user else [
             # The hash can not log in, so it is safe as an id. created_at is in UTC.
             {"id": x.token_hash, "device": x.device, "current": current,
              "since": x.created_at.replace(tzinfo=UTC).astimezone(dashboard.ENTRY_ZONE).date().isoformat()}

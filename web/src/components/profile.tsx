@@ -340,14 +340,18 @@ function LoginsCard({
 
 export function ProfilePage() {
   const [data, setData] = useState<ProfileData | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState("")
 
   useEffect(() => {
+    const person = new URLSearchParams(window.location.search).get("person")
+    const path = person
+      ? `profile?person=${encodeURIComponent(person)}`
+      : "profile"
     const load = () =>
-      request<ProfileData>("GET", "profile")
+      request<ProfileData>("GET", path)
         .then(setData)
         // Once shown, a failed refresh keeps the last numbers; the next one tries again.
-        .catch(() => setFailed(true))
+        .catch((e) => setFailed(reason(e)))
     const refresh = () => document.hidden || load()
     load()
     // Running timers report once a minute (Q185).
@@ -365,43 +369,60 @@ export function ProfilePage() {
         className="grid min-h-svh place-items-center text-xs text-muted-foreground"
         aria-busy={!failed}
       >
-        {failed
-          ? "The Profile page could not load. Reload the page to try again."
-          : "Loading…"}
+        {failed ? (
+          <span role="alert" className="flex flex-col items-center gap-2">
+            {failed}
+            <a href="/dashboard" className="text-primary hover:underline">
+              Back to the Dashboard
+            </a>
+          </span>
+        ) : (
+          "Loading…"
+        )}
       </main>
     )
 
-  const { me } = data
+  const { me, person, logins } = data
+  const update = (change: Partial<ProfileData>) =>
+    setData((d) => d && { ...d, ...change })
 
   return (
     <Shell me={me} page="Profile">
       <header className="flex items-center gap-4">
-        <Avatar person={me} className="size-14 text-lg" />
+        <Avatar person={person} className="size-14 text-lg" />
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="m-0 truncate text-2xl font-semibold">
-            {shownName(me)}
+            {shownName(person)}
           </h1>
           <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span className="wrap-anywhere">{me.email}</span>
+            <span className="wrap-anywhere">{person.email}</span>
             <Badge variant="outline">
-              {me.role === "owner" ? "Owner" : "Member"}
+              {person.role === "owner" ? "Owner" : "Member"}
             </Badge>
-            {me.organization}
+            {person.organization}
           </p>
         </div>
       </header>
       <HoursTiles hours={data.hours} />
-      <NameCard me={me} onSaved={(saved) => setData({ ...data, me: saved })} />
-      <PasswordCard
-        email={me.email}
-        onChanged={() =>
-          setData({ ...data, logins: data.logins.filter((x) => x.current) })
-        }
-      />
-      <LoginsCard
-        logins={data.logins}
-        onChange={(logins) => setData({ ...data, logins })}
-      />
+      {/* Someone else's page is view only (Q198). */}
+      {logins && (
+        <>
+          <NameCard
+            me={me}
+            onSaved={(saved) => update({ me: saved, person: saved })}
+          />
+          <PasswordCard
+            email={me.email}
+            onChanged={() =>
+              update({ logins: logins.filter((x) => x.current) })
+            }
+          />
+          <LoginsCard
+            logins={logins}
+            onChange={(left) => update({ logins: left })}
+          />
+        </>
+      )}
     </Shell>
   )
 }
