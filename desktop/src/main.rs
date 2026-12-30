@@ -34,6 +34,10 @@ const WORK_EVERY: i64 = 15;
 /// Seconds between two heartbeats of the running entry (Q178).
 const BEAT_EVERY: i64 = 60;
 
+/// Told when the server ended the running entry (Q186).
+const TIMER_ENDED: &str =
+    "Timer stopped: you started one on another computer, or this entry was changed on the web";
+
 /// What a background API call sends back to the window.
 enum Reply {
     Login(Result<String, ApiError>),
@@ -270,6 +274,14 @@ impl App {
         }
         self.timer_on
             .store(self.running.is_some(), Ordering::Relaxed);
+    }
+
+    /// Shows what the worker reports, and stops the timer when the worker ended its entry (Q186).
+    fn on_worker_message(&mut self, message: String, now: i64) {
+        if self.running.is_some() && matches!(self.store.running(), Ok(None)) {
+            self.stop_timer(now);
+        }
+        self.message = message;
     }
 
     /// Stops the running time entry.
@@ -1353,7 +1365,7 @@ impl eframe::App for App {
             .flat_map(Receiver::try_iter)
             .last()
         {
-            self.message = message;
+            self.on_worker_message(message, now());
         }
         self.take_updates();
         self.sync_when_due(ctx, now());
@@ -1389,6 +1401,8 @@ struct Worker {
     next_shot: Option<(i64, i64)>,
     /// Unix second the next heartbeat is due at.
     beat_at: i64,
+    /// The running entry last reported to the server and the second its next report is due (Q185).
+    report: Option<(String, i64)>,
 }
 
 impl Worker {
@@ -1398,6 +1412,7 @@ impl Worker {
             store: Store::open(store_path)?,
             next_shot: None,
             beat_at: 0,
+            report: None,
         })
     }
 
@@ -1444,8 +1459,13 @@ impl Worker {
         self.store.add_screenshot(now, &jpeg).map_err(local)
     }
 
-    /// Uploads the stopped time entries with their activity, then the screenshots of entries the server has (Q106).
     fn upload(&mut self) -> Result<(), ApiError> {
+        self.upload_at(now())
+    }
+
+    /// Uploads the stopped time entries with their activity, reports the running one, then uploads the screenshots
+    /// of entries the server has (Q106, Q185).
+    fn upload_at(&mut self, now: i64) -> Result<(), ApiError> {
         // Read every round: the window logs in and out.
         let config = Config::load(&self.config_path);
         let Some(token) = config.token.as_deref() else {
@@ -1463,6 +1483,7 @@ impl Worker {
                 refused = true;
             }
         }
+        let ended = self.report_running(url, token, now)?;
         for shot in self.store.unsynced_screenshots().map_err(local)? {
             // A refused screenshot goes too: its entry was deleted or cut, so the server will never take it.
             api::upload_screenshot(url, token, &shot)?;
@@ -1470,12 +1491,34 @@ impl Worker {
                 .forget_screenshot(&shot.client_id)
                 .map_err(local)?;
         }
+        if ended {
+            return Err(ApiError::Other(TIMER_ENDED.into()));
+        }
         if refused {
             return Err(ApiError::Other(
                 "The server refused a time entry, it stays on this computer".into(),
             ));
         }
         Ok(())
+    }
+
+    /// Reports the running entry at its start and then once a minute; true when the server has ended it (Q186).
+    fn report_running(&mut self, url: &str, token: &str, now: i64) -> Result<bool, ApiError> {
+        let Some(entry) = self.store.running_entry(now).map_err(local)? else {
+            return Ok(false);
+        };
+        if matches!(&self.report, Some((id, due)) if *id == entry.client_id && now < *due) {
+            return Ok(false);
+        }
+        let reported = api::report_running(url, token, &entry)?;
+        self.report = Some((entry.client_id.clone(), now + SYNC_EVERY));
+        match reported {
+            Some(reported) if !reported.running => self
+                .store
+                .end_running(&entry.client_id, &reported.stopped_at)
+                .map_err(local),
+            _ => Ok(false),
+        }
     }
 
     /// Seconds to sleep: until the planned screenshot moment, at most WORK_EVERY.
@@ -1733,6 +1776,10 @@ fn main() -> eframe::Result {
                     for result in [beat, shot.map(|_| ()), worker.upload()] {
                         // A rejected token is left to the window's own check: acting here could log out a newer login.
                         if let Err(ApiError::Other(e)) = result {
+                            // The window is often hidden, and time would go on untracked.
+                            if e == TIMER_ENDED {
+                                notify::show(&e);
+                            }
                             let _ = sender.send(e);
                             ctx.request_repaint();
                         }
@@ -2076,10 +2123,7 @@ mod tests {
     }
 
     /// Like `listening`, with `report` as the answer to a report of the running entry.
-    fn answering(
-        status: &'static str,
-        report: &'static str,
-    ) -> (String, Arc<Mutex<Vec<String>>>) {
+    fn answering(status: &'static str, report: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));

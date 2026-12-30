@@ -141,6 +141,34 @@ pub fn upload_entry(server_url: &str, token: &str, entry: &TimeEntry) -> Result<
     read::<serde::de::IgnoredAny>(server_url, sent).map(|_| true)
 }
 
+/// What the server says about a reported entry.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Reported {
+    /// False when the entry has ended there: a later Start on another computer, or a change on the web (Q186).
+    pub running: bool,
+    /// UTC, like `2026-12-08T11:04:10Z`.
+    pub stopped_at: String,
+}
+
+/// Reports an entry whose timer still runs, `stopped_at` being now (Q185). None when the server does not take it.
+pub fn report_running(
+    server_url: &str,
+    token: &str,
+    entry: &TimeEntry,
+) -> Result<Option<Reported>, ApiError> {
+    let sent = agent()
+        .put(url(server_url, "/api/time-entries/running"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send_json(entry);
+    // An older server has no such route; the upload after Stop is what counts, and tells about a refusal.
+    if let Ok(response) = &sent
+        && matches!(response.status().as_u16(), 404 | 405 | 422)
+    {
+        return Ok(None);
+    }
+    read(server_url, sent).map(Some)
+}
+
 /// Uploads a screenshot as a multipart form, after its time entry. Sending it again is safe (one per `client_id`).
 ///
 /// `false` means the server will never take it: its entry is gone or was cut, or the file is.
