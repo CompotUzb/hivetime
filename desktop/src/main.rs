@@ -2391,6 +2391,25 @@ mod tests {
     }
 
     #[test]
+    fn screenshots_of_the_running_entry_go_up_after_its_report() {
+        let mut app = tracking("live-shot");
+        let mut worker = worker(&app);
+        shot_seconds(&mut worker, 1_000, 1_200, Some(b"fake-jpeg"));
+        let seen = serving(&mut app, "200 OK");
+        worker.upload_at(1_200).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["PUT /api/time-entries/running", "POST /api/screenshots"]
+        );
+        // One taken after a report waits for the next: the server refuses it outside the entry it knows.
+        shot_seconds(&mut worker, 1_200, 1_800, Some(b"fake-jpeg"));
+        worker.upload_at(1_215).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        worker.upload_at(1_800).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 4);
+    }
+
+    #[test]
     fn a_timer_ended_by_the_server_stops_here_at_the_servers_time() {
         let mut app = tracking("ended-elsewhere");
         // 1970-01-01T00:20:00Z is second 1200.
