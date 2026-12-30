@@ -41,15 +41,37 @@ What each system needs at run time:
 
 ## Server
 
+Local setup needs [uv](https://docs.astral.sh/uv/) and Node.js 22.12 or newer. Build the dashboard before the server starts: without `web/dist` it answers 503.
+
 ```sh
-cd server
+cd web
+npm ci
+npm run build                                   # the dashboard, into web/dist
+cd ../server
 uv run pytest                                   # tests
 uv run alembic upgrade head                     # migrate the local SQLite file
 uv run python -m app.cli create-owner --email you@example.com --organization Hive   # first Owner, asks the password
 uv run uvicorn app.main:app --port 8300         # run: dashboard at http://127.0.0.1:8300/, API docs at /docs
-docker compose up --build                       # same in Docker, data in the `data` volume
+docker compose up --build                       # same in Docker (builds the dashboard too), data in the `data` volume
 ```
 
-Settings are in `server/.env.example`. There is no sign-up: the Owner adds Members (`POST /api/members`) and removes them (`DELETE /api/members/{id}`), which ends their login but keeps their hours.
+First steps once it runs:
+
+1. Open http://127.0.0.1:8300/ and log in as the Owner.
+2. Create a project and its tasks on the Projects page, and add people on the Members page. The same is possible through the API at http://127.0.0.1:8300/docs.
+3. Point the desktop app at this server: put `{"server_url": "http://127.0.0.1:8300"}` in `~/.config/hivetime/config.json`, start the app and log in.
+
+Settings are in `server/.env.example`. Screenshots are kept in `screenshots/` beside the SQLite file unless `SCREENSHOTS_DIR` says otherwise. There is no sign-up: the Owner adds and removes Members on the Members page (or with `POST /api/members` and `DELETE /api/members/{id}`). Removing ends their login but keeps their hours.
 
 In Docker: `docker compose exec server python -m app.cli create-owner --email ... --organization ...`.
+
+### Forgotten passwords and removed people
+
+There is no self-service password reset. Whoever administers the server runs these in `server/`, or in Docker as above:
+
+```sh
+uv run python -m app.cli set-password --email bob@example.com     # asks the new password, ends all their logins
+uv run python -m app.cli restore-member --email bob@example.com   # undoes a removal, their past hours are kept
+```
+
+A restored person logs in with the password they last had. If it may have leaked, run `set-password` before `restore-member`.
