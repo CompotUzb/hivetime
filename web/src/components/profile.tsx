@@ -12,8 +12,15 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { hms } from "@/lib/dashboard"
 import { passwordError } from "@/lib/members"
-import { shownName, type Login, type Me, type ProfileData } from "@/lib/profile"
+import {
+  shownName,
+  type Hours,
+  type Login,
+  type Me,
+  type ProfileData,
+} from "@/lib/profile"
 import { request } from "@/lib/projects"
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -200,6 +207,32 @@ function PasswordCard({
   )
 }
 
+function HoursTiles({ hours }: { hours: Hours }) {
+  const tiles = [
+    ["This week", hms(hours.week)],
+    ["This month", hms(hours.month)],
+    ["All time", hms(hours.total)],
+    [
+      "Activity this week",
+      hours.activity === null ? "–" : `${hours.activity}%`,
+    ],
+  ]
+  return (
+    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {tiles.map(([label, value]) => (
+        <Card key={label}>
+          <CardHeader>
+            <CardDescription>{label}</CardDescription>
+            <CardTitle className="font-mono text-xl font-normal">
+              {value}
+            </CardTitle>
+          </CardHeader>
+        </Card>
+      ))}
+    </div>
+  )
+}
+
 const day = (date: string) =>
   new Date(date).toLocaleDateString("en-US", {
     timeZone: "UTC",
@@ -310,9 +343,20 @@ export function ProfilePage() {
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    request<ProfileData>("GET", "profile")
-      .then(setData)
-      .catch(() => setFailed(true))
+    const load = () =>
+      request<ProfileData>("GET", "profile")
+        .then(setData)
+        // Once shown, a failed refresh keeps the last numbers; the next one tries again.
+        .catch(() => setFailed(true))
+    const refresh = () => document.hidden || load()
+    load()
+    // Running timers report once a minute (Q185).
+    const timer = setInterval(refresh, 60_000)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", refresh)
+    }
   }, [])
 
   if (!data)
@@ -346,6 +390,7 @@ export function ProfilePage() {
           </p>
         </div>
       </header>
+      <HoursTiles hours={data.hours} />
       <NameCard me={me} onSaved={(saved) => setData({ ...data, me: saved })} />
       <PasswordCard
         email={me.email}

@@ -218,7 +218,11 @@ def _end_earlier(session: Session, entry: TimeEntry) -> None:
 
 
 def list_entries(
-    session: Session, user: User, start: datetime | None = None, stop: datetime | None = None
+    session: Session,
+    user: User,
+    start: datetime | None = None,
+    stop: datetime | None = None,
+    person_id: int | None = None,
 ) -> Sequence[TimeEntry]:
     """List the time entries a user may see.
 
@@ -227,6 +231,7 @@ def list_entries(
         user: The logged-in user.
         start: If given, only entries that still ran at or after this moment.
         stop: If given, only entries that started before this moment.
+        person_id: If given, only entries of this person.
 
     Returns:
         The entries, newest first, with their user, task and project loaded.
@@ -240,6 +245,8 @@ def list_entries(
         entries = entries.where(TimeEntry.stopped_at > start)
     if stop:
         entries = entries.where(TimeEntry.started_at < stop)
+    if person_id is not None:
+        entries = entries.where(TimeEntry.user_id == person_id)
     return session.scalars(entries.order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())).all()
 
 

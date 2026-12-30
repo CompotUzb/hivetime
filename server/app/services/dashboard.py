@@ -156,6 +156,49 @@ def _recent(shots: Sequence[Screenshot]) -> list[dict[str, Any]]:
     return recent
 
 
+def _seconds_since(entry: TimeEntry, moment: datetime) -> float:
+    """Count the seconds an entry tracked after a moment.
+
+    Args:
+        entry: The time entry.
+        moment: Where to start counting.
+
+    Returns:
+        The seconds, 0 when it ended before.
+    """
+    return max((entry.stopped_at - max(entry.started_at, moment)).total_seconds(), 0)
+
+
+def person_hours(session: Session, user: User, person: User) -> dict[str, int | None]:
+    """Add up a person's hours for their Profile page (Q197).
+
+    Args:
+        session: Database session.
+        user: The logged-in user, who may see the person's time.
+        person: Whose hours.
+
+    Returns:
+        Seconds this week, this month and in all, and this week's activity %, None when nothing was measured.
+    """
+    today = local_today()
+    week = datetime.combine(today - timedelta(days=today.weekday()), time(), ENTRY_ZONE)
+    month = datetime.combine(today.replace(day=1), time(), ENTRY_ZONE)
+    in_week = in_month = total = measured = active = 0.0
+    # shortcut: reads all of a person's entries each time; sum in SQL once someone has tens of thousands.
+    for entry in time_entries.list_entries(session, user, person_id=person.id):
+        this_week = _seconds_since(entry, week)
+        in_week += this_week
+        in_month += _seconds_since(entry, month)
+        total += _seconds_since(entry, entry.started_at)
+        if entry.activity_known:
+            measured += this_week
+            active += active_seconds(entry, week, entry.stopped_at)
+    return {
+        "week": round(in_week), "month": round(in_month), "total": round(total),
+        "activity": round(100 * active / measured) if measured else None,
+    }
+
+
 def local_today() -> date:
     """Today's date on the entries' clock.
 

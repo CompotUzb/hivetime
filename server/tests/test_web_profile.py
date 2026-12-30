@@ -1,5 +1,7 @@
 """Tests for the Profile page: its cookie routes under /dashboard/data/profile (Q191 to Q198)."""
 
+from datetime import date
+
 import pytest
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -13,7 +15,7 @@ from test_web_projects import as_member, write
 
 from app.models import Token
 from app.routers import dashboard
-from app.services import auth
+from app.services import auth, dashboard as dashboard_service
 
 PROFILE = "/dashboard/data/profile"
 
@@ -207,3 +209,48 @@ def test_ending_all_others_keeps_this_browser(client, owner, member):  # noqa: F
     assert only["current"] is True
     assert client.get("/api/auth/me", headers=owner).status_code == 401
     assert client.get("/api/auth/me", headers=member).status_code == 200
+
+
+# Hours (Q197). Tashkent is UTC+5, so 19:00 UTC is local midnight.
+
+
+def hours_on(client, monkeypatch, today):
+    monkeypatch.setattr(dashboard_service, "local_today", lambda: today)
+    return profile(client)["hours"]
+
+
+def test_hours_of_the_week_the_month_and_all_time(client, owner, member, task, monkeypatch):  # noqa: F811
+    # Monday Nov 30: one hour of it before local midnight, on Sunday Nov 29.
+    uploaded(client, member, task, started_at="2026-11-29T18:00:00Z", stopped_at="2026-11-29T21:00:00Z")
+    # Monday Nov 30, 23:00 to 01:00 local, over the end of the month.
+    uploaded(client, member, task, client_id="7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e50",
+             started_at="2026-11-30T18:00:00Z", stopped_at="2026-11-30T20:00:00Z")
+    uploaded(client, owner, task, client_id="7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e51",
+             started_at="2026-12-01T06:00:00Z", stopped_at="2026-12-01T07:00:00Z")
+    as_member(client)
+
+    assert hours_on(client, monkeypatch, date(2026, 12, 2)) == {
+        "week": 4 * 3600, "month": 3600, "total": 5 * 3600, "activity": None,
+    }
+    assert hours_on(client, monkeypatch, date(2027, 1, 20)) == {
+        "week": 0, "month": 0, "total": 5 * 3600, "activity": None,
+    }
+
+
+def test_the_owners_hours_are_their_own(client, owner, member, task, monkeypatch):  # noqa: F811
+    uploaded(client, member, task)
+    signed_in(client)
+
+    assert hours_on(client, monkeypatch, date(2026, 12, 8))["total"] == 0
+
+
+def test_activity_counts_only_measured_time(client, owner, member, task, monkeypatch):  # noqa: F811
+    body = {"client_id": "7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e51", "task_id": task,
+            "started_at": "2026-12-08T09:00:00Z", "stopped_at": "2026-12-08T09:20:00Z",
+            "activity": [{"block_start": "2026-12-08T09:00:00Z", "active_seconds": 300}]}
+    assert client.post("/api/time-entries", json=body, headers=member).status_code == 201
+    uploaded(client, member, task, client_id="7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e50",
+             started_at="2026-12-08T10:00:00Z", stopped_at="2026-12-08T11:00:00Z")
+    as_member(client)
+
+    assert hours_on(client, monkeypatch, date(2026, 12, 8))["activity"] == 25

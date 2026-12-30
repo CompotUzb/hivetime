@@ -8,7 +8,14 @@ export type Login = {
   since: string
   current: boolean
 }
-export type ProfileData = { me: Me; logins: Login[] }
+// Seconds; activity is this week's %.
+export type Hours = {
+  week: number
+  month: number
+  total: number
+  activity: number | null
+}
+export type ProfileData = { me: Me; hours: Hours; logins: Login[] }
 
 type Person = { name: string | null; email: string }
 
