@@ -2048,7 +2048,14 @@ mod tests {
 
     /// Puts a server answering every request with `status` in place of the app's; hands back the requests it got.
     fn serving(app: &mut App, status: &'static str) -> Arc<Mutex<Vec<String>>> {
-        let (url, seen) = listening(status);
+        let server = listening(status);
+        moved_to(app, server)
+    }
+
+    fn moved_to(
+        app: &mut App,
+        (url, seen): (String, Arc<Mutex<Vec<String>>>),
+    ) -> Arc<Mutex<Vec<String>>> {
         // Stands in for the server the entries were tracked on, so they move along.
         rusqlite::Connection::open(db_path(app))
             .unwrap()
@@ -2062,6 +2069,17 @@ mod tests {
 
     /// The address of a server answering every request with `status`, and the requests it got.
     fn listening(status: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        answering(
+            status,
+            r#"{"running": true, "stopped_at": "2026-12-08T11:01:00Z"}"#,
+        )
+    }
+
+    /// Like `listening`, with `report` as the answer to a report of the running entry.
+    fn answering(
+        status: &'static str,
+        report: &'static str,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -2088,8 +2106,14 @@ mod tests {
                 log.lock()
                     .unwrap()
                     .push(head[0].rsplit_once(' ').unwrap().0.to_string());
+                let body = if head[0].starts_with("PUT") {
+                    report
+                } else {
+                    "{}"
+                };
                 let answer = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
                 );
                 reader.into_inner().write_all(answer.as_bytes()).unwrap();
             }
@@ -2295,11 +2319,69 @@ mod tests {
     }
 
     #[test]
-    fn the_worker_leaves_a_running_entry() {
+    fn the_worker_reports_a_running_entry_and_leaves_it_running() {
         let mut app = tracking("worker-running");
-        let seen = serving(&mut app, "201 Created");
+        let seen = serving(&mut app, "200 OK");
         assert_eq!(worker(&app).upload(), Ok(()));
-        assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+        assert_eq!(*seen.lock().unwrap(), ["PUT /api/time-entries/running"]);
+        assert!(app.store.running().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_running_entry_is_reported_once_a_minute_and_at_every_start() {
+        let mut app = tracking("report-pace");
+        let seen = serving(&mut app, "200 OK");
+        let mut worker = worker(&app);
+        worker.upload_at(5_000).unwrap();
+        worker.upload_at(5_015).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        worker.upload_at(5_060).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        app.start_task(12, 5_061);
+        worker.upload_at(5_062).unwrap();
+        // The finished entry goes first, so the server never has two running.
+        assert_eq!(
+            seen.lock().unwrap()[2..],
+            ["POST /api/time-entries", "PUT /api/time-entries/running"]
+        );
+    }
+
+    #[test]
+    fn a_timer_ended_by_the_server_stops_here_at_the_servers_time() {
+        let mut app = tracking("ended-elsewhere");
+        // 1970-01-01T00:20:00Z is second 1200.
+        let server = answering(
+            "200 OK",
+            r#"{"running": false, "stopped_at": "1970-01-01T00:20:00Z"}"#,
+        );
+        moved_to(&mut app, server);
+        let Err(ApiError::Other(message)) = worker(&app).upload_at(5_000) else {
+            panic!("the user is not told");
+        };
+        assert!(message.contains("Timer stopped"), "{message}");
+        assert_eq!(app.store.entries().unwrap()[0].stopped_at, Some(1_200));
+        // The server has it already.
+        assert_eq!(waiting(&app), Vec::<String>::new());
+
+        app.on_worker_message(message.clone(), 5_001);
+        assert!(app.running.is_none());
+        assert_eq!(app.message, message);
+    }
+
+    #[test]
+    fn a_worker_message_leaves_a_running_timer_alone() {
+        let mut app = tracking("message-running");
+        app.on_worker_message("Could not reach the server".into(), 5_000);
+        assert!(app.running.is_some());
+        assert!(app.store.running().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_server_without_reports_does_not_stop_the_timer() {
+        let mut app = tracking("report-old-server");
+        serving(&mut app, "405 Method Not Allowed");
+        assert_eq!(worker(&app).upload_at(5_000), Ok(()));
+        assert!(app.store.running().unwrap().is_some());
     }
 
     #[test]
