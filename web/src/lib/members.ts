@@ -4,6 +4,7 @@ import type { Data } from "./dashboard"
 export type Member = {
   id: number
   email: string
+  name: string | null
   role: Data["me"]["role"]
   removed: boolean
 }

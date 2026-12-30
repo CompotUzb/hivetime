@@ -47,7 +47,13 @@ export type Shot = {
 }
 
 export type Data = {
-  me: { id: number; email: string; role: "owner" | "member"; organization: string }
+  me: {
+    id: number
+    email: string
+    name: string | null
+    role: "owner" | "member"
+    organization: string
+  }
   week: string
   current: boolean
   today: string
@@ -140,12 +146,15 @@ export const groupLabel: Record<GroupKey, (p: Piece, city: string) => [string, s
   Tasks: (p) => [taskName(p.task), p.project],
 }
 
-export function groups(pieces: Piece[], key: GroupKey, city: string): { name: string; sub: string; pieces: Piece[] }[] {
-  const out = new Map<string, { name: string; sub: string; pieces: Piece[] }>()
+export type Group = { id: string; name: string; sub: string; pieces: Piece[] }
+
+export function groups(pieces: Piece[], key: GroupKey, city: string): Group[] {
+  const out = new Map<string, Group>()
   for (const p of pieces) {
     const [name, sub] = groupLabel[key](p, city)
-    const id = `${name}|${sub}`
-    if (!out.has(id)) out.set(id, { name, sub, pieces: [] })
+    // Two people can share a name.
+    const id = key === "People" ? String(p.user_id) : `${name}|${sub}`
+    if (!out.has(id)) out.set(id, { id, name, sub, pieces: [] })
     out.get(id)!.pieces.push(p)
   }
   return [...out.values()].sort((a, b) => sum(b.pieces).tracked - sum(a.pieces).tracked)

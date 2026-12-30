@@ -18,9 +18,10 @@ def label(user: User) -> str:
         user: The person.
 
     Returns:
-        Their email, with " (removed)" after it once removed.
+        Their name, or their email without one (Q192), with " (removed)" after it once removed.
     """
-    return f"{user.email} (removed)" if user.removed else user.email
+    name = user.name or user.email
+    return f"{name} (removed)" if user.removed else name
 
 
 def viewer(user: User) -> dict[str, Any]:
@@ -30,9 +31,12 @@ def viewer(user: User) -> dict[str, Any]:
         user: The logged-in user.
 
     Returns:
-        Their id, email, role and organization name.
+        Their id, email, name, role and organization name.
     """
-    return {"id": user.id, "email": user.email, "role": user.role.value, "organization": user.organization.name}
+    return {
+        "id": user.id, "email": user.email, "name": user.name, "role": user.role.value,
+        "organization": user.organization.name,
+    }
 
 
 # Entries carry no timezone yet; until they do, every entry is read on Tashkent's clock (Q91).

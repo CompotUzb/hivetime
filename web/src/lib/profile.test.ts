@@ -4,14 +4,20 @@ import { groups, type Piece } from "./dashboard"
 import { initials, shownName } from "./profile"
 
 test("initials come from the first and last word of the name, else the email", () => {
-  expect(initials({ name: "Abduvaliy Abdulazizov", email: "a@x.com" })).toBe("AA")
+  expect(initials({ name: "Abduvaliy Abdulazizov", email: "a@x.com" })).toBe(
+    "AA"
+  )
   expect(initials({ name: "ali", email: "z@x.com" })).toBe("A")
   expect(initials({ name: "Anna Maria de Souza", email: "z@x.com" })).toBe("AS")
   expect(initials({ name: null, email: "bob@example.com" })).toBe("B")
+  expect(initials({ name: "Ada (HR)", email: "z@x.com" })).toBe("AH")
+  expect(initials({ name: "...", email: "z@x.com" })).toBe("?")
 })
 
 test("the email stands in for a missing name", () => {
-  expect(shownName({ name: null, email: "bob@example.com" })).toBe("bob@example.com")
+  expect(shownName({ name: null, email: "bob@example.com" })).toBe(
+    "bob@example.com"
+  )
   expect(shownName({ name: "Bob", email: "bob@example.com" })).toBe("Bob")
 })
 

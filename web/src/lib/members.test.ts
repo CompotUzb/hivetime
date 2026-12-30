@@ -12,6 +12,7 @@ import {
 
 const person = (id: number, email: string, removed = false): Member => ({
   id,
+  name: null,
   email,
   role: id === 1 ? "owner" : "member",
   removed,
