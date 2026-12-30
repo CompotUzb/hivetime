@@ -255,6 +255,39 @@ def rename(session: Session, user: User, name: str) -> None:
     session.commit()
 
 
+def end_other_logins(session: Session, user: User, token: str) -> None:
+    """End every login of a person but one.
+
+    Args:
+        session: Database session.
+        user: The person.
+        token: The token that stays, as the client sent it.
+    """
+    session.execute(delete(Token).where(Token.user_id == user.id, Token.token_hash != _hash_token(token)))
+    session.commit()
+
+
+def change_password(session: Session, user: User, token: str, current: str, new: str) -> None:
+    """Replace a person's own password and end their other logins (Q195).
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+        token: Their login token, which stays.
+        current: The password they have now.
+        new: New plain password, hashed here and never stored.
+
+    Raises:
+        InvalidCredentials: If the current password is wrong.
+    """
+    try:
+        _hasher.verify(user.password_hash, current)
+    except VerifyMismatchError:
+        raise InvalidCredentials from None
+    user.password_hash = _hasher.hash(new)
+    end_other_logins(session, user, token)
+
+
 def restore_member(session: Session, email: str) -> User:
     """Undo a removal: the person can log in again with their password, and their hours were never gone (Q175).
 
