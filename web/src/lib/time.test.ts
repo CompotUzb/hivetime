@@ -1,13 +1,19 @@
 import { expect, test } from "vitest"
 
 import {
+  barSpan,
   clock,
+  dateParam,
+  dayGroup,
   dayGroups,
   daysNote,
   editBody,
+  projectColor,
   reasonError,
+  shiftDay,
   shiftWeek,
-  weekParam,
+  touchesDay,
+  type Change,
   type Entry,
 } from "./time"
 
@@ -21,13 +27,14 @@ const entry = (
   id,
   user_id: 2,
   person: "bob@example.com",
+  project_id: 1,
   project: "Website",
   task: "Design",
   start,
   stop,
   seconds: (Date.parse(`${stop}Z`) - Date.parse(`${start}Z`)) / 1000,
   running: false,
-    activity: null,
+  activity: null,
   days: days.map(([date, seconds]) => ({ date, seconds })),
 })
 const plain = entry("2026-12-08T14:00:30", "2026-12-08T15:30:00", [
@@ -49,10 +56,10 @@ test("previous and next move a whole week, over a year's end too", () => {
 })
 
 test("only a real date in the address picks a week", () => {
-  expect(weekParam("?week=2026-12-07")).toBe("2026-12-07")
-  expect(weekParam("")).toBeNull()
-  expect(weekParam("?week=soon")).toBeNull()
-  expect(weekParam("?week=2026-13-40")).toBeNull()
+  expect(dateParam("?week=2026-12-07", "week")).toBe("2026-12-07")
+  expect(dateParam("", "week")).toBeNull()
+  expect(dateParam("?week=soon", "week")).toBeNull()
+  expect(dateParam("?week=2026-13-40", "week")).toBeNull()
 })
 
 test("a time names its day only when it is not the day it is listed under", () => {
@@ -143,4 +150,49 @@ test("a reason needs 1 to 500 characters once trimmed, as on the server", () => 
   expect(reasonError("  ")).toBe("Enter a reason.")
   expect(reasonError(` ${"x".repeat(500)} `)).toBeNull()
   expect(reasonError("x".repeat(501))).toBe("Use at most 500 characters.")
+})
+
+test("a day lists every entry that touches it and counts only its own hours", () => {
+  const day = dayGroup([overnight, plain], "2026-12-09")
+  expect(day.entries).toEqual([overnight])
+  expect(day.seconds).toBe(5400)
+  expect(dayGroup([overnight, plain], "2026-12-08").seconds).toBe(5370 + 1800)
+  expect(dayGroup([plain], "2026-12-10")).toEqual({
+    date: "2026-12-10",
+    seconds: 0,
+    entries: [],
+  })
+})
+
+test("the bar places time by the clock and cuts it at midnight", () => {
+  const noon = entry("2026-12-08T12:00:00", "2026-12-08T18:00:00", [])
+  expect(barSpan(noon, "2026-12-08")).toEqual({ left: 50, width: 25 })
+  expect(barSpan(overnight, "2026-12-09").left).toBe(0)
+  expect(barSpan(overnight, "2026-12-09").width).toBeCloseTo(6.25)
+  const late = barSpan(overnight, "2026-12-08")
+  expect(late.left + late.width).toBe(100)
+})
+
+test("the address opens a day, or a week when it names one", () => {
+  expect(dateParam("?date=2026-12-08", "date")).toBe("2026-12-08")
+  expect(dateParam("?date=soon", "date")).toBeNull()
+  expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01")
+})
+
+test("a change shows on the days it took time from or gave time to", () => {
+  const change = {
+    old_start: "2026-12-08T09:00:00",
+    old_stop: "2026-12-08T10:00:00",
+    new_start: "2026-12-10T09:00:00",
+    new_stop: "2026-12-10T10:00:00",
+  } as Change
+  const days = ["2026-12-08", "2026-12-09", "2026-12-10"]
+  expect(days.map((d) => touchesDay(change, d))).toEqual([true, false, true])
+  const deleted = { ...change, new_start: null, new_stop: null }
+  expect(touchesDay(deleted, "2026-12-10")).toBe(false)
+})
+
+test("the first eight projects all have their own colour", () => {
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8]
+  expect(new Set(ids.map(projectColor)).size).toBe(8)
 })

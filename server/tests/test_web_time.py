@@ -1,6 +1,6 @@
 """Tests for the Time page: a week of entries on the entries' clock, edits and deletes with a reason, history (Q180)."""
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from test_auth import MEMBER, OWNER
@@ -86,7 +86,7 @@ def test_an_entry_shows_on_the_same_clock_as_the_dashboard(client, owner, member
 
     assert (body["week"], body["city"]) == (WEEK, "Tashkent")
     assert body["entries"] == [{
-        "id": entry["id"], "user_id": entry["user_id"], "person": MEMBER["email"], "project": "Website",
+        "id": entry["id"], "user_id": entry["user_id"], "person": MEMBER["email"], "project_id": 1, "project": "Website",
         "task": "Design", "start": "2026-12-08T14:00:30", "stop": "2026-12-08T15:30:00", "seconds": 5370,
         "running": False, "activity": None, "days": [{"date": "2026-12-08", "seconds": 5370}],
     }]
@@ -339,3 +339,12 @@ def test_a_member_sees_only_the_history_of_their_own_time(client, owner, member,
     as_member(client)
 
     assert page(client)["changes"] == []
+
+
+def test_the_page_knows_the_time_on_the_entries_clock(client, owner):  # noqa: F811
+    signed_in(client)
+
+    now = datetime.fromisoformat(client.get("/dashboard/data/time").json()["now"])
+
+    assert now.tzinfo is None
+    assert abs(datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=5) - now) < timedelta(minutes=1)
