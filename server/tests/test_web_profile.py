@@ -254,3 +254,50 @@ def test_activity_counts_only_measured_time(client, owner, member, task, monkeyp
     as_member(client)
 
     assert hours_on(client, monkeypatch, date(2026, 12, 8))["activity"] == 25
+
+
+# Someone else's profile (Q198)
+
+
+def person_id(client, headers):
+    return client.get("/api/auth/me", headers=headers).json()["id"]
+
+
+def test_the_owner_sees_a_members_hours_but_not_their_logins(client, owner, member, task):  # noqa: F811
+    uploaded(client, member, task, started_at="2026-12-08T09:00:00Z", stopped_at="2026-12-08T10:00:00Z")
+    signed_in(client)
+
+    page = profile(client, person=person_id(client, member))
+
+    assert page["me"]["email"] == OWNER["email"]
+    assert (page["person"]["email"], page["person"]["role"]) == (MEMBER["email"], "member")
+    assert page["hours"]["total"] == 3600
+    assert page["logins"] is None
+
+
+def test_my_own_profile_names_me_as_the_person(client, owner):  # noqa: F811
+    signed_in(client)
+
+    page = profile(client, person=person_id(client, owner))
+
+    assert page["person"] == page["me"]
+    assert len(page["logins"]) == 2
+
+
+def test_a_member_opens_only_their_own_profile(client, owner, member):  # noqa: F811
+    as_member(client)
+
+    assert client.get(PROFILE, params={"person": person_id(client, owner)}).status_code == 403
+    assert client.get(PROFILE, params={"person": 999}).status_code == 403
+    assert profile(client, person=person_id(client, member))["person"]["email"] == MEMBER["email"]
+
+
+def test_the_owner_opens_nobody_outside_the_organization(client, owner, member, engine):  # noqa: F811
+    with Session(engine) as session:
+        outsider = auth.register(session, "eve@example.com", "correct horse", "Other").id
+    signed_in(client)
+    removed = person_id(client, member)
+    client.delete(f"/api/members/{removed}", headers=owner)
+
+    for person in (outsider, removed, 999):
+        assert client.get(PROFILE, params={"person": person}).status_code == 404
