@@ -73,10 +73,10 @@ def dashboard_user(token: Annotated[str | None, Cookie()] = None, session: Sessi
 
 
 def dashboard_owner(user: User = Depends(dashboard_user)) -> User:
-    """Let only an Owner through to a dashboard page.
+    """Let only an Owner through on a dashboard route.
 
     Args:
-        user: The logged-in user.
+        user: The logged-in user, from the cookie.
 
     Returns:
         The user, known to be an Owner.

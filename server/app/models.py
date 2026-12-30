@@ -1,4 +1,4 @@
-"""ORM models for organizations, users, login tokens, projects, tasks and time entries."""
+"""ORM models for organizations, users, login tokens, projects, tasks, time entries and screenshots."""
 
 import enum
 import uuid
@@ -115,6 +115,11 @@ class Task(Base):
     project: Mapped[Project] = relationship(back_populates="tasks")
     name: Mapped[str]
     archived: Mapped[bool] = mapped_column(default=False)
+    description: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(
+        UtcDateTime, default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
+    )
 
 
 class TimeEntry(Base):
@@ -210,3 +215,20 @@ class TimeEntryChange(Base):
     new_stopped_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     reason: Mapped[str]
     changed_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class Screenshot(Base):
+    """One image of the screen per 10-minute block of a time entry (Q102). The file lives on disk."""
+
+    __tablename__ = "screenshots"
+    # The desktop app makes up client_id, so a repeated sync upload hits this constraint instead of duplicating it.
+    __table_args__ = (UniqueConstraint("user_id", "client_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[uuid.UUID]
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    entry_id: Mapped[int] = mapped_column(ForeignKey("time_entries.id"), index=True)
+    entry: Mapped[TimeEntry] = relationship()
+    taken_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    # Random, because SQLite reuses a deleted row's id. None for older screenshots, whose file is named by id.
+    file_name: Mapped[str | None]

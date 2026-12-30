@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
 
-use crate::api::{ActivityBlock, Project, TimeEntry};
+use crate::activity::BLOCK;
+use crate::api::{ActivityBlock, Project, Screenshot, TimeEntry};
 
 /// The time entry the timer is running on.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +33,8 @@ pub struct Store {
     account: Option<String>,
     /// Whether an idle source measures input, so new entries carry activity data.
     tracks_activity: bool,
+    /// Where screenshots wait for upload, beside the database.
+    shots_dir: PathBuf,
 }
 
 /// Where the database lives, `~/.local/share/hivetime/hivetime.db` on Linux.
@@ -101,10 +104,23 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 3 {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE screenshots (
+                     client_id TEXT PRIMARY KEY,
+                     entry_client_id TEXT NOT NULL,
+                     taken_at INTEGER NOT NULL
+                 );
+                 PRAGMA user_version = 4;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self {
             conn,
             account: None,
             tracks_activity: false,
+            shots_dir: path.with_file_name("screenshots"),
         })
     }
 
@@ -125,14 +141,18 @@ impl Store {
         Ok(())
     }
 
-    /// The activity blocks of an entry, oldest first.
+    /// The activity blocks that overlap a stopped entry, oldest first.
     fn activity(&self, client_id: &str) -> rusqlite::Result<Vec<ActivityBlock>> {
+        // The server refuses the whole entry for one block outside it, so it would never sync.
         self.conn
             .prepare(
-                "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', block_start, 'unixepoch'), active_seconds
-                 FROM activity_blocks WHERE client_id = ?1 ORDER BY block_start",
+                "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', b.block_start, 'unixepoch'), b.active_seconds
+                 FROM activity_blocks b JOIN time_entries e ON e.client_id = b.client_id
+                 WHERE b.client_id = ?1
+                   AND b.block_start < e.stopped_at AND b.block_start + ?2 > e.started_at
+                 ORDER BY b.block_start",
             )?
-            .query_map([client_id], |row| {
+            .query_map((client_id, BLOCK), |row| {
                 Ok(ActivityBlock {
                     block_start: row.get(0)?,
                     active_seconds: row.get(1)?,
@@ -150,6 +170,40 @@ impl Store {
     pub fn clear_projects(&self) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM projects_cache", [])?;
         Ok(())
+    }
+
+    /// The Unix second the local day of `now` began, as the system clock's timezone says.
+    pub fn local_midnight(&self, now: i64) -> rusqlite::Result<i64> {
+        self.conn.query_row(
+            "SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER)",
+            [now],
+            |row| row.get(0),
+        )
+    }
+
+    /// Seconds tracked today per task by the current account, the running entry counted up to `now`.
+    pub fn today_by_task(&self, now: i64) -> rusqlite::Result<std::collections::HashMap<i64, i64>> {
+        self.seconds_by_task(self.local_midnight(now)?, now)
+    }
+
+    /// Seconds per task tracked between `since` and `now` by the current account on this computer.
+    pub fn seconds_by_task(
+        &self,
+        since: i64,
+        now: i64,
+    ) -> rusqlite::Result<std::collections::HashMap<i64, i64>> {
+        let midnight = since;
+        self.conn
+            .prepare(
+                "SELECT task_id, SUM(MIN(COALESCE(stopped_at, ?2), ?2) - MAX(started_at, ?1))
+                 FROM time_entries
+                 WHERE COALESCE(stopped_at, ?2) > ?1 AND (account IS NULL OR account = ?3)
+                 GROUP BY task_id",
+            )?
+            .query_map((midnight, now, &self.account), |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect()
     }
 
     /// Replaces the cached projects and tasks with what the server sent.
@@ -265,6 +319,68 @@ impl Store {
         Ok(())
     }
 
+    fn shot_path(&self, client_id: &str) -> PathBuf {
+        self.shots_dir.join(format!("{client_id}.jpg"))
+    }
+
+    /// Saves a screenshot for the entry that ran at `taken_at`; false (and no file) when none did.
+    pub fn add_screenshot(&self, taken_at: i64, jpeg: &[u8]) -> rusqlite::Result<bool> {
+        let client_id = Uuid::new_v4().to_string();
+        let file = self.shot_path(&client_id);
+        let saved = fs::create_dir_all(&self.shots_dir).and_then(|()| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                // Screenshots show whatever was on screen: only the user may read them.
+                fs::set_permissions(&self.shots_dir, fs::Permissions::from_mode(0o700))?;
+            }
+            fs::write(&file, jpeg)
+        });
+        saved.map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+        // The timer may have stopped while grim was capturing, then no entry takes the screenshot.
+        let added = self.conn.execute(
+            "INSERT INTO screenshots (client_id, entry_client_id, taken_at)
+             SELECT ?1, client_id, ?2 FROM time_entries
+             WHERE started_at <= ?2 AND (stopped_at IS NULL OR stopped_at >= ?2)
+             ORDER BY started_at DESC LIMIT 1",
+            (&client_id, taken_at),
+        );
+        if !matches!(added, Ok(1)) {
+            let _ = fs::remove_file(&file);
+        }
+        Ok(added? == 1)
+    }
+
+    /// The screenshots of the current account whose time entry the server has, oldest first (Q106).
+    pub fn unsynced_screenshots(&self) -> rusqlite::Result<Vec<Screenshot>> {
+        self.conn
+            .prepare(
+                "SELECT s.client_id, s.entry_client_id,
+                        strftime('%Y-%m-%dT%H:%M:%SZ', s.taken_at, 'unixepoch')
+                 FROM screenshots s JOIN time_entries e ON e.client_id = s.entry_client_id
+                 WHERE e.synced = 1 AND (e.account IS NULL OR e.account = ?1)
+                 ORDER BY s.taken_at",
+            )?
+            .query_map([&self.account], |row| {
+                let client_id: String = row.get(0)?;
+                Ok(Screenshot {
+                    path: self.shot_path(&client_id),
+                    client_id,
+                    entry_client_id: row.get(1)?,
+                    taken_at: row.get(2)?,
+                })
+            })?
+            .collect()
+    }
+
+    /// Deletes a screenshot and its file once the server has it or will never take it.
+    pub fn forget_screenshot(&self, client_id: &str) -> rusqlite::Result<()> {
+        self.conn
+            .execute("DELETE FROM screenshots WHERE client_id = ?1", [client_id])?;
+        let _ = fs::remove_file(self.shot_path(client_id));
+        Ok(())
+    }
+
     /// Every time entry, oldest first.
     #[cfg(test)]
     pub fn entries(&self) -> rusqlite::Result<Vec<Entry>> {
@@ -311,11 +427,13 @@ mod tests {
                         id: 11,
                         name: "Design".into(),
                         archived: false,
+                        ..Default::default()
                     },
                     Task {
                         id: 12,
                         name: "Old banner".into(),
                         archived: true,
+                        ..Default::default()
                     },
                 ],
             },
@@ -723,6 +841,25 @@ mod tests {
     }
 
     #[test]
+    fn blocks_that_do_not_overlap_their_entry_are_not_uploaded() {
+        let mut store = Store::open(&db_path("active-outside")).unwrap();
+        store.set_tracks_activity(true);
+        store.start(11, 1_200).unwrap();
+        // The 600 block ends as the entry starts and the 1800 block starts as it stops: the server refuses both.
+        for block in [600, 1_200, 1_800] {
+            store.add_active(block, 30).unwrap();
+        }
+        store.stop(1_800).unwrap();
+        assert_eq!(
+            store.unsynced().unwrap()[0].activity,
+            Some(vec![ActivityBlock {
+                block_start: "1970-01-01T00:20:00Z".into(),
+                active_seconds: 30
+            }])
+        );
+    }
+
+    #[test]
     fn an_entry_tracked_without_an_idle_source_has_no_activity_data() {
         let store = tracked("no-activity", &[1_000]);
         // Nothing marked this store as having an idle source.
@@ -746,5 +883,100 @@ mod tests {
         store.start(11, 1_000).unwrap();
         store.stop(1_060).unwrap();
         assert_eq!(store.unsynced().unwrap()[0].activity, Some(vec![]));
+    }
+
+    #[test]
+    fn today_adds_up_the_seconds_per_task_since_local_midnight() {
+        let store = Store::open(&db_path("today")).unwrap();
+        let now = store.local_midnight(1_796_740_000).unwrap() + 3_600;
+        // Yesterday's entry does not count; one stopped and one running entry today do.
+        store.start(11, now - 2 * 86_400).unwrap();
+        store.stop(now - 2 * 86_400 + 600).unwrap();
+        store.start(11, now - 1_800).unwrap();
+        store.stop(now - 1_200).unwrap();
+        store.start(12, now - 300).unwrap();
+        let today = store.today_by_task(now).unwrap();
+        assert_eq!(today.get(&11), Some(&600));
+        assert_eq!(today.get(&12), Some(&300));
+    }
+
+    #[test]
+    fn tracked_counts_every_day_on_this_computer() {
+        let store = Store::open(&db_path("tracked-all")).unwrap();
+        let now = store.local_midnight(1_796_740_000).unwrap() + 3_600;
+        store.start(11, now - 2 * 86_400).unwrap();
+        store.stop(now - 2 * 86_400 + 600).unwrap();
+        store.start(11, now - 300).unwrap();
+        assert_eq!(store.seconds_by_task(0, now).unwrap().get(&11), Some(&900));
+    }
+
+    #[test]
+    fn an_entry_that_began_before_midnight_counts_from_midnight() {
+        let store = Store::open(&db_path("today-midnight")).unwrap();
+        let midnight = store.local_midnight(1_796_740_000).unwrap();
+        store.start(11, midnight - 600).unwrap();
+        store.stop(midnight + 900).unwrap();
+        assert_eq!(
+            store.today_by_task(midnight + 1_000).unwrap().get(&11),
+            Some(&900)
+        );
+    }
+
+    const JPEG: &[u8] = b"fake-jpeg";
+
+    #[test]
+    fn a_screenshot_is_saved_as_a_file_of_the_entry_it_was_taken_in() {
+        let store = Store::open(&db_path("shot")).unwrap();
+        store.start(11, 1_000).unwrap();
+        assert!(store.add_screenshot(1_100, JPEG).unwrap());
+        store.stop(1_200).unwrap();
+        let entry = store.unsynced().unwrap().remove(0).client_id;
+        store.mark_synced(&entry).unwrap();
+        let [shot] = &store.unsynced_screenshots().unwrap()[..] else {
+            panic!("expected one screenshot");
+        };
+        assert_eq!(shot.entry_client_id, entry);
+        assert_eq!(shot.taken_at, "1970-01-01T00:18:20Z");
+        assert_eq!(fs::read(&shot.path).unwrap(), JPEG);
+    }
+
+    #[test]
+    fn a_screenshot_with_no_entry_at_its_moment_is_dropped() {
+        let path = db_path("shot-no-entry");
+        let store = Store::open(&path).unwrap();
+        store.start(11, 1_000).unwrap();
+        store.stop(1_050).unwrap();
+        // The timer stopped while grim was still capturing.
+        assert!(!store.add_screenshot(1_100, JPEG).unwrap());
+        let files = fs::read_dir(path.parent().unwrap().join("screenshots"));
+        assert_eq!(files.map_or(0, Iterator::count), 0);
+    }
+
+    #[test]
+    fn a_screenshot_waits_for_upload_only_once_its_entry_is_on_the_server() {
+        let store = Store::open(&db_path("shot-waits")).unwrap();
+        store.start(11, 1_000).unwrap();
+        store.add_screenshot(1_100, JPEG).unwrap();
+        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        store.stop(1_200).unwrap();
+        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        let entry = store.unsynced().unwrap().remove(0).client_id;
+        store.mark_synced(&entry).unwrap();
+        assert_eq!(store.unsynced_screenshots().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_forgotten_screenshot_leaves_the_disk() {
+        let store = Store::open(&db_path("shot-forget")).unwrap();
+        store.start(11, 1_000).unwrap();
+        store.add_screenshot(1_100, JPEG).unwrap();
+        store.stop(1_200).unwrap();
+        store
+            .mark_synced(&store.unsynced().unwrap()[0].client_id)
+            .unwrap();
+        let shot = store.unsynced_screenshots().unwrap().remove(0);
+        store.forget_screenshot(&shot.client_id).unwrap();
+        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert!(!shot.path.exists());
     }
 }
