@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import update
 from sqlalchemy.orm import Session
+from test_auth import MEMBER
 from test_dashboard import signed_in
 
 # The fixtures are imported so pytest finds them in this module too.
@@ -12,6 +13,7 @@ from test_projects import member, owner  # noqa: F401
 from test_time_entries import CLIENT_ID, OTHER_CLIENT_ID, REASON, START, list_entries, task, upload  # noqa: F401
 
 from app.models import TimeEntry
+from app.services import dashboard
 
 BLOCK = "2026-12-08T09:00:00Z"
 
@@ -162,3 +164,62 @@ def test_a_report_follows_the_rules_of_an_upload(client, member, task):  # noqa:
     assert report(client, {}, task, "2026-12-08T09:01:00Z").status_code == 401
     reported(client, member, task, "2026-12-08T09:01:00Z")
     assert report(client, member, task, START).status_code == 422
+
+
+# The web pages
+
+
+def now_reporting(client, headers, task):  # noqa: F811
+    """Report an entry that started two minutes ago.
+
+    Args:
+        client: The test client.
+        headers: Who tracks.
+        task: Id of the task.
+
+    Returns:
+        The local start, as the Dashboard writes it.
+    """
+    now = datetime.now(UTC).replace(microsecond=0)
+    start = now - timedelta(minutes=2)
+    reported(client, headers, task, now.isoformat(), started_at=start.isoformat())
+    return start.astimezone(dashboard.ENTRY_ZONE).strftime("%H:%M")
+
+
+def test_team_now_shows_who_is_tracking(client, owner, member, task):  # noqa: F811
+    since = now_reporting(client, member, task)
+    signed_in(client)
+
+    [row] = client.get("/dashboard/data").json()["team"]
+
+    assert (row["person"], row["since"], row["seconds"]) == (MEMBER["email"], since, 120)
+    assert row["task"] and row["project"]
+
+
+def test_team_now_leaves_out_an_app_that_went_quiet(client, owner, member, task, engine):  # noqa: F811
+    now_reporting(client, member, task)
+    go_quiet(engine)
+    signed_in(client)
+
+    assert client.get("/dashboard/data").json()["team"] == []
+
+
+def test_team_now_of_a_member_never_shows_others(client, owner, member, task):  # noqa: F811
+    now_reporting(client, owner, task)
+    signed_in(client, MEMBER["email"], MEMBER["password"])
+
+    assert client.get("/dashboard/data").json()["team"] == []
+
+
+def test_the_timesheet_and_the_time_page_mark_a_running_entry(client, owner, task):  # noqa: F811
+    reported(client, owner, task, "2026-12-08T09:30:00Z")
+    signed_in(client)
+
+    [row] = client.get("/dashboard/data", params={"today": "2026-12-08"}).json()["timesheet"]
+    [entry] = client.get("/dashboard/data/time", params={"week": "2026-12-08"}).json()["entries"]
+    assert (row["running"], entry["running"]) == (True, True)
+
+    upload(client, owner, task)
+    [row] = client.get("/dashboard/data", params={"today": "2026-12-08"}).json()["timesheet"]
+    [entry] = client.get("/dashboard/data/time", params={"week": "2026-12-08"}).json()["entries"]
+    assert (row["running"], entry["running"]) == (False, False)
