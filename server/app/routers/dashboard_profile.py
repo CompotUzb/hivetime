@@ -36,7 +36,7 @@ def profile_page(
     user: User = Depends(dashboard_user),
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
-    """Give the Profile page the viewer and their logins.
+    """Give the Profile page the viewer, their hours and their logins.
 
     Args:
         token: Login token of this browser.
@@ -48,6 +48,7 @@ def profile_page(
     """
     return {
         "me": dashboard.viewer(user),
+        "hours": dashboard.person_hours(session, user, user),
         "logins": [
             # The hash can not log in, so it is safe as an id. created_at is in UTC.
             {"id": x.token_hash, "device": x.device, "current": current,

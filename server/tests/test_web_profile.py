@@ -245,8 +245,10 @@ def test_the_owners_hours_are_their_own(client, owner, member, task, monkeypatch
 
 
 def test_activity_counts_only_measured_time(client, owner, member, task, monkeypatch):  # noqa: F811
-    uploaded(client, member, task, started_at="2026-12-08T09:00:00Z", stopped_at="2026-12-08T09:20:00Z",
-             activity=[{"block_start": "2026-12-08T09:00:00Z", "active_seconds": 300}])
+    body = {"client_id": "7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e51", "task_id": task,
+            "started_at": "2026-12-08T09:00:00Z", "stopped_at": "2026-12-08T09:20:00Z",
+            "activity": [{"block_start": "2026-12-08T09:00:00Z", "active_seconds": 300}]}
+    assert client.post("/api/time-entries", json=body, headers=member).status_code == 201
     uploaded(client, member, task, client_id="7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e50",
              started_at="2026-12-08T10:00:00Z", stopped_at="2026-12-08T11:00:00Z")
     as_member(client)
