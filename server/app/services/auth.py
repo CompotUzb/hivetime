@@ -35,6 +35,10 @@ class LoginNotFound(Exception):
     """The person has no login with that id."""
 
 
+class NotYourProfile(Exception):
+    """A Member tried to open someone else's profile."""
+
+
 class NotRemoved(Exception):
     """The person to restore was never removed."""
 
@@ -207,6 +211,35 @@ def list_members(session: Session, owner: User) -> Sequence[User]:
         The users, oldest account first.
     """
     return session.scalars(select(User).where(User.organization_id == owner.organization_id).order_by(User.id)).all()
+
+
+def get_profile(session: Session, user: User, person_id: int | None) -> User:
+    """Find whose Profile page a user opens (Q198).
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+        person_id: Id of the person, or None for the user themselves.
+
+    Returns:
+        The person.
+
+    Raises:
+        NotYourProfile: If a Member asks for someone else.
+        UserNotFound: If the organization has nobody there with that id.
+    """
+    if person_id is None or person_id == user.id:
+        return user
+    if user.role is not Role.OWNER:
+        raise NotYourProfile
+    person = session.scalar(
+        select(User).where(
+            User.id == person_id, User.organization_id == user.organization_id, User.removed_at.is_(None)
+        )
+    )
+    if person is None:
+        raise UserNotFound(person_id)
+    return person
 
 
 def remove_member(session: Session, owner: User, user_id: int) -> None:

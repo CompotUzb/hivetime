@@ -36,6 +36,7 @@ import {
   type Member,
   type MembersData,
 } from "@/lib/members"
+import { PROFILE } from "@/lib/pages"
 import { shownName } from "@/lib/profile"
 import { request, RequestError } from "@/lib/projects"
 
@@ -291,7 +292,12 @@ function MemberRow({
   return (
     <TableRow>
       <TableCell className="w-full wrap-anywhere whitespace-normal">
-        {shownName(member)}
+        <a
+          href={`${PROFILE.href}?person=${member.id}`}
+          className="hover:text-primary hover:underline"
+        >
+          {shownName(member)}
+        </a>
         {self && <span className="text-muted-foreground"> (you)</span>}
         {member.name && (
           <span className="block text-muted-foreground">{member.email}</span>

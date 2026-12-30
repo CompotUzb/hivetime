@@ -15,7 +15,13 @@ export type Hours = {
   total: number
   activity: number | null
 }
-export type ProfileData = { me: Me; hours: Hours; logins: Login[] }
+// logins is null on someone else's page (Q198).
+export type ProfileData = {
+  me: Me
+  person: Me
+  hours: Hours
+  logins: Login[] | null
+}
 
 type Person = { name: string | null; email: string }
 
