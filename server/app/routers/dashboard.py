@@ -53,7 +53,7 @@ def login(
         A redirect to the Dashboard, or the login page with an error and status 401.
     """
     try:
-        token = auth.login(session, email.strip().lower(), password)
+        token = auth.login(session, email.strip().lower(), password, request.headers.get("user-agent"))
     except auth.InvalidCredentials:
         return templates.TemplateResponse(
             request, "login.html", {"error": "Invalid email or password"}, status_code=401

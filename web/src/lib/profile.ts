@@ -2,7 +2,13 @@
 import type { Data } from "./dashboard"
 
 export type Me = Data["me"]
-export type ProfileData = { me: Me }
+export type Login = {
+  id: string
+  device: string | null
+  since: string
+  current: boolean
+}
+export type ProfileData = { me: Me; logins: Login[] }
 
 type Person = { name: string | null; email: string }
 
