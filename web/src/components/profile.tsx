@@ -163,8 +163,9 @@ function PasswordCard({
           <h2 className="m-0">Password</h2>
         </CardTitle>
         <CardDescription>
-          Changing it logs out your other devices, the desktop app too. Tracked
-          time stays on the computer and uploads after you log in again.
+          Changing it logs out your other devices, the desktop app too. A
+          running timer stops, and its time uploads after you log in there
+          again.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -275,7 +276,7 @@ function LoginsCard({
         </CardTitle>
         <CardDescription>
           Log out a device you lost or no longer use. A timer running there
-          keeps its time on that computer.
+          stops, and its time uploads after the next login on that computer.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3">
