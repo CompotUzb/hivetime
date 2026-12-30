@@ -20,3 +20,5 @@
 - **Last seen**: when a person's app last checked in with the server.
 - **Entry timezone**: the timezone of the laptop that tracked a time entry, such as Asia/Seoul. The entry's times are shown and its days are counted in it, for every viewer.
 - **Sync**: upload of entries recorded offline in the desktop app to the server.
+- **Profile**: a person's own page: their name, hours, password and logins.
+- **Login**: one browser or desktop app where a person is logged in. Ending it logs out that device only.

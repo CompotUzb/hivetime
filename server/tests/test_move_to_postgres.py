@@ -19,7 +19,7 @@ ROWS = """
 INSERT INTO organizations VALUES (3, 'Hive');
 INSERT INTO users (id, email, password_hash, role, organization_id, removed_at) VALUES
     (2, 'ada@example.com', 'x', 'OWNER', 3, NULL), (9, 'bob@example.com', 'x', 'MEMBER', 3, '2026-12-09 10:00:00.123456');
-INSERT INTO tokens VALUES ('abc', 2, '2026-12-08 09:00:00');
+INSERT INTO tokens (token_hash, user_id, created_at) VALUES ('abc', 2, '2026-12-08 09:00:00');
 INSERT INTO projects (id, organization_id, name, archived) VALUES (4, 3, 'Sayt "yangi" 🐝', 1);
 INSERT INTO tasks (id, project_id, name, archived, description, created_at, updated_at) VALUES
     (7, 4, 'Design', 0, NULL, '2026-12-08 09:00:00.000001', '2026-12-08 09:00:00');
