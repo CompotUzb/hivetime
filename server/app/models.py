@@ -137,6 +137,8 @@ class TimeEntry(Base):
     task: Mapped[Task] = relationship()
     started_at: Mapped[datetime] = mapped_column(UtcDateTime)
     stopped_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # When the desktop app last reported the entry as still running; null once it is finished (Q185).
+    running_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # Set instead of deleting the row, so a re-sent upload of the same client_id cannot bring the entry back.
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # False when the app had no idle source, so "no blocks" means unknown rather than 0%.
