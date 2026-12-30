@@ -243,6 +243,18 @@ def set_password(session: Session, email: str, password: str) -> User:
     return user
 
 
+def rename(session: Session, user: User, name: str) -> None:
+    """Change a person's own name (Q192).
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+        name: The new name, already trimmed; empty to go back to the email.
+    """
+    user.name = name or None
+    session.commit()
+
+
 def restore_member(session: Session, email: str) -> User:
     """Undo a removal: the person can log in again with their password, and their hours were never gone (Q175).
 

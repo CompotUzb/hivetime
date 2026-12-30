@@ -3,17 +3,15 @@ import {
   Clock,
   Folders,
   SidebarIcon,
-  SignOut,
   SquaresFour,
   UsersThree,
 } from "@phosphor-icons/react"
 
-import { Button } from "@/components/ui/button"
+import { AvatarMenu } from "@/components/avatar"
 import { Separator } from "@/components/ui/separator"
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarHeader,
   SidebarInset,
@@ -26,7 +24,7 @@ import {
 } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Data } from "@/lib/dashboard"
-import { pagesFor, type Page } from "@/lib/pages"
+import { pagesFor, type Page, type SidebarPage } from "@/lib/pages"
 import logo from "@/logo.png"
 
 type Me = Data["me"]
@@ -36,7 +34,7 @@ const ICONS = {
   Time: Clock,
   Projects: Folders,
   Members: UsersThree,
-} satisfies Record<Page, unknown>
+} satisfies Record<SidebarPage, unknown>
 
 function AppSidebar({ me, page }: { me: Me; page: Page }) {
   const { state, isMobile, toggleSidebar } = useSidebar()
@@ -102,29 +100,6 @@ function AppSidebar({ me, page }: { me: Me; page: Page }) {
           </nav>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter>
-        <form
-          method="post"
-          action="/logout"
-          className="flex items-center justify-between gap-2 px-2 group-data-[collapsible=icon]:px-0"
-        >
-          <span
-            className="min-w-0 truncate text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
-            title={me.email}
-          >
-            {me.email}
-          </span>
-          <Button
-            type="submit"
-            variant="ghost"
-            size="icon"
-            aria-label="Log out"
-            title="Log out"
-          >
-            <SignOut />
-          </Button>
-        </form>
-      </SidebarFooter>
     </Sidebar>
   )
 }
@@ -156,8 +131,15 @@ export function Shell({
             <span className="text-sm">
               hive<b className="text-primary">time</b>
             </span>
+            <span className="ml-auto flex">
+              <AvatarMenu me={me} />
+            </span>
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 md:p-6">
+          <div className="absolute top-5 right-6 z-10 hidden md:flex">
+            <AvatarMenu me={me} />
+          </div>
+          {/* The page title keeps clear of the avatar. */}
+          <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 md:p-6 md:[&>header]:pr-12">
             {children}
           </div>
         </SidebarInset>

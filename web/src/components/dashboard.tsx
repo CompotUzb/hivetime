@@ -686,7 +686,7 @@ function GroupTable({
         </TableHeader>
         <TableBody>
           {groups(pieces, first, city).flatMap((g, i) => {
-            const id = `${first}|${g.name}|${g.sub}`
+            const id = `${first}|${g.id}`
             const isOpen = open[id] ?? i === 0
             const s = sum(g.pieces)
             const rows = [
@@ -722,7 +722,7 @@ function GroupTable({
                 const cs = sum(c.pieces)
                 rows.push(
                   <TableRow
-                    key={`${id}/${c.name}|${c.sub}`}
+                    key={`${id}/${c.id}`}
                     className="bg-muted/30"
                   >
                     <TableCell className="max-w-[460px] truncate pl-10!">

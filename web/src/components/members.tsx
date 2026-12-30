@@ -36,6 +36,7 @@ import {
   type Member,
   type MembersData,
 } from "@/lib/members"
+import { shownName } from "@/lib/profile"
 import { request, RequestError } from "@/lib/projects"
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -290,8 +291,11 @@ function MemberRow({
   return (
     <TableRow>
       <TableCell className="w-full wrap-anywhere whitespace-normal">
-        {member.email}
+        {shownName(member)}
         {self && <span className="text-muted-foreground"> (you)</span>}
+        {member.name && (
+          <span className="block text-muted-foreground">{member.email}</span>
+        )}
       </TableCell>
       <TableCell>
         <Badge variant="outline">
@@ -409,7 +413,7 @@ export function MembersPage() {
           <Table className="[&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4">
             <TableHeader>
               <TableRow>
-                <TableHead>Email</TableHead>
+                <TableHead>Person</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
@@ -444,6 +448,7 @@ export function MembersPage() {
                 <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-muted-foreground">
                   {removed.map((member) => (
                     <li key={member.id} className="wrap-anywhere">
+                      {member.name && `${member.name} · `}
                       {member.email} (removed)
                     </li>
                   ))}

@@ -9,6 +9,7 @@ test("the address picks the page, with or without a last slash", () => {
   expect(pageAt("/dashboard/projects")).toBe("Projects")
   expect(pageAt("/dashboard/projects/")).toBe("Projects")
   expect(pageAt("/dashboard/members")).toBe("Members")
+  expect(pageAt("/dashboard/profile")).toBe("Profile")
 })
 
 test("only an Owner sees the Members link", () => {
