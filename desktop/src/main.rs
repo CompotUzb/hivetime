@@ -1483,8 +1483,12 @@ impl Worker {
                 refused = true;
             }
         }
-        let ended = self.report_running(url, token, now)?;
-        for shot in self.store.unsynced_screenshots().map_err(local)? {
+        let (reported, ended) = self.report_running(url, token, now)?;
+        for shot in self
+            .store
+            .unsynced_screenshots(reported.as_deref())
+            .map_err(local)?
+        {
             // A refused screenshot goes too: its entry was deleted or cut, so the server will never take it.
             api::upload_screenshot(url, token, &shot)?;
             self.store
@@ -1502,23 +1506,33 @@ impl Worker {
         Ok(())
     }
 
-    /// Reports the running entry at its start and then once a minute; true when the server has ended it (Q186).
-    fn report_running(&mut self, url: &str, token: &str, now: i64) -> Result<bool, ApiError> {
+    /// Reports the running entry at its start and then once a minute (Q185).
+    ///
+    /// Gives the entry's client id when the server took a report now, and whether the server has ended it (Q186).
+    fn report_running(
+        &mut self,
+        url: &str,
+        token: &str,
+        now: i64,
+    ) -> Result<(Option<String>, bool), ApiError> {
         let Some(entry) = self.store.running_entry(now).map_err(local)? else {
-            return Ok(false);
+            return Ok((None, false));
         };
         if matches!(&self.report, Some((id, due)) if *id == entry.client_id && now < *due) {
-            return Ok(false);
+            return Ok((None, false));
         }
         let reported = api::report_running(url, token, &entry)?;
         self.report = Some((entry.client_id.clone(), now + SYNC_EVERY));
-        match reported {
-            Some(reported) if !reported.running => self
-                .store
-                .end_running(&entry.client_id, &reported.stopped_at)
-                .map_err(local),
-            _ => Ok(false),
-        }
+        Ok(match reported {
+            None => (None, false),
+            Some(reported) if reported.running => (Some(entry.client_id), false),
+            Some(reported) => {
+                let ended = self
+                    .store
+                    .end_running(&entry.client_id, &reported.stopped_at);
+                (None, ended.map_err(local)?)
+            }
+        })
     }
 
     /// Seconds to sleep: until the planned screenshot moment, at most WORK_EVERY.
@@ -2388,6 +2402,25 @@ mod tests {
             seen.lock().unwrap()[2..],
             ["POST /api/time-entries", "PUT /api/time-entries/running"]
         );
+    }
+
+    #[test]
+    fn screenshots_of_the_running_entry_go_up_after_its_report() {
+        let mut app = tracking("live-shot");
+        let mut worker = worker(&app);
+        shot_seconds(&mut worker, 1_000, 1_200, Some(b"fake-jpeg"));
+        let seen = serving(&mut app, "200 OK");
+        worker.upload_at(1_200).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["PUT /api/time-entries/running", "POST /api/screenshots"]
+        );
+        // One taken after a report waits for the next: the server refuses it outside the entry it knows.
+        shot_seconds(&mut worker, 1_200, 1_800, Some(b"fake-jpeg"));
+        worker.upload_at(1_215).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        worker.upload_at(1_800).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 4);
     }
 
     #[test]
@@ -3415,7 +3448,7 @@ mod tests {
             "POST /api/screenshots",
         ];
         assert_eq!(*seen.lock().unwrap(), entry_then_shots);
-        assert_eq!(stored(&app).unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(stored(&app).unsynced_screenshots(None).unwrap(), vec![]);
         let files = fs::read_dir(db_path(&app).with_file_name("screenshots")).unwrap();
         assert_eq!(files.count(), 0);
     }
@@ -3454,7 +3487,7 @@ mod tests {
         let store = stored(&app);
         store.mark_synced(&waiting(&app)[0]).unwrap();
         assert!(worker.upload().is_err());
-        let [shot] = &store.unsynced_screenshots().unwrap()[..] else {
+        let [shot] = &store.unsynced_screenshots(None).unwrap()[..] else {
             panic!("expected the screenshot to wait");
         };
         assert!(shot.path.exists());

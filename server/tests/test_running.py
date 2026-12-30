@@ -10,6 +10,7 @@ from test_dashboard import signed_in
 
 # The fixtures are imported so pytest finds them in this module too.
 from test_projects import member, owner  # noqa: F401
+from test_screenshots import delete_shot, list_shots, screenshot_dir, uploaded_shot  # noqa: F401
 from test_time_entries import CLIENT_ID, OTHER_CLIENT_ID, REASON, START, list_entries, task, upload  # noqa: F401
 
 from app.models import TimeEntry
@@ -164,6 +165,39 @@ def test_a_report_follows_the_rules_of_an_upload(client, member, task):  # noqa:
     assert report(client, {}, task, "2026-12-08T09:01:00Z").status_code == 401
     reported(client, member, task, "2026-12-08T09:01:00Z")
     assert report(client, member, task, START).status_code == 422
+
+
+# Screenshots
+
+
+def test_a_running_entry_takes_screenshots(client, member, task):  # noqa: F811
+    reported(client, member, task, "2026-12-08T09:45:00Z")
+
+    shot = uploaded_shot(client, member)
+
+    reported(client, member, task, "2026-12-08T09:46:00Z")
+    assert list_shots(client, member) == [shot]
+
+
+def test_dropped_minutes_take_their_screenshots_along(client, member, task, screenshot_dir):  # noqa: F811
+    reported(client, member, task, "2026-12-08T09:50:00Z")
+    kept = uploaded_shot(client, member, client_id=OTHER_CLIENT_ID, taken_at="2026-12-08T09:20:00Z")
+    uploaded_shot(client, member)
+
+    # The idle question dropped everything after 09:30.
+    upload(client, member, task, stopped_at="2026-12-08T09:30:00Z")
+
+    assert list_shots(client, member) == [kept]
+    assert len(list(screenshot_dir.iterdir())) == 1
+
+
+def test_a_screenshot_of_a_running_entry_can_not_be_deleted_yet(client, owner, task):  # noqa: F811
+    entry = reported(client, owner, task, "2026-12-08T09:50:00Z")
+    shot = uploaded_shot(client, owner)
+
+    assert delete_shot(client, owner, shot).status_code == 409
+    assert list_shots(client, owner) == [shot]
+    assert list_entries(client, owner) == [entry]
 
 
 # The web pages

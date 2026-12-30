@@ -3,6 +3,7 @@
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Select, and_, delete, or_, select
@@ -154,6 +155,9 @@ def upload_entry(
     """
     find_task(session, user.organization_id, task_id)
     _check_times(started_at, stopped_at)
+    # Here because screenshots.py imports this module.
+    from app.services import screenshots
+
     blocks = _activity_blocks(activity or [], started_at, stopped_at)
     entry = TimeEntry(
         client_id=client_id,
@@ -167,6 +171,7 @@ def upload_entry(
     )
     session.add(entry)
     created = True
+    dropped: list[Path] = []
     try:
         session.flush()
     except IntegrityError:
@@ -179,6 +184,7 @@ def upload_entry(
         if not entry.running:
             return entry, False
         _check_times(entry.started_at, stopped_at)
+        dropped = screenshots.drop_after(session, entry, stopped_at)
         session.execute(delete(ActivityBlock).where(ActivityBlock.entry_id == entry.id))
         session.expire(entry, ["activity"])
         entry.activity = _activity_blocks(activity or [], entry.started_at, stopped_at)
@@ -188,6 +194,8 @@ def upload_entry(
     if running:
         _end_earlier(session, entry)
     session.commit()
+    for file in dropped:
+        file.unlink(missing_ok=True)
     return entry, created
 
 
