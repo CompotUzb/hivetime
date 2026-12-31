@@ -64,6 +64,8 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
+    # Shown instead of the email once the person sets it (Q192).
+    name: Mapped[str | None]
     password_hash: Mapped[str]
     role: Mapped[Role]
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"))
@@ -89,6 +91,8 @@ class Token(Base):
     token_hash: Mapped[str] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     user: Mapped[User] = relationship()
+    # What logged in, such as "Chrome on Linux"; null for logins from before this was kept (Q196).
+    device: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -137,11 +141,22 @@ class TimeEntry(Base):
     task: Mapped[Task] = relationship()
     started_at: Mapped[datetime] = mapped_column(UtcDateTime)
     stopped_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # When the desktop app last reported the entry as still running; null once it is finished (Q185).
+    running_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # Set instead of deleting the row, so a re-sent upload of the same client_id cannot bring the entry back.
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # False when the app had no idle source, so "no blocks" means unknown rather than 0%.
     activity_known: Mapped[bool] = mapped_column(default=False)
     activity: Mapped[list["ActivityBlock"]] = relationship(order_by="ActivityBlock.block_start")
+
+    @property
+    def running(self) -> bool:
+        """Whether the desktop app has not finished the entry yet.
+
+        Returns:
+            True until the upload after Stop, an edit, a delete or a later Start ends it.
+        """
+        return self.running_at is not None
 
     @property
     def activity_percent(self) -> int | None:
@@ -218,7 +233,7 @@ class TimeEntryChange(Base):
 
 
 class Screenshot(Base):
-    """One image of the screen per 10-minute block of a time entry (Q102). The file lives on disk, named by id."""
+    """One image of the screen per 10-minute block of a time entry (Q102). The file lives on disk."""
 
     __tablename__ = "screenshots"
     # The desktop app makes up client_id, so a repeated sync upload hits this constraint instead of duplicating it.
@@ -230,3 +245,5 @@ class Screenshot(Base):
     entry_id: Mapped[int] = mapped_column(ForeignKey("time_entries.id"), index=True)
     entry: Mapped[TimeEntry] = relationship()
     taken_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    # Random, because SQLite reuses a deleted row's id. None for older screenshots, whose file is named by id.
+    file_name: Mapped[str | None]

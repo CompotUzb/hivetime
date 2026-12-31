@@ -185,18 +185,18 @@ impl Store {
         Ok(())
     }
 
-    /// The activity blocks that overlap a stopped entry, oldest first.
-    fn activity(&self, client_id: &str) -> rusqlite::Result<Vec<ActivityBlock>> {
+    /// The activity blocks that overlap an entry stopped at `stopped_at`, oldest first.
+    fn activity(&self, client_id: &str, stopped_at: &str) -> rusqlite::Result<Vec<ActivityBlock>> {
         // The server refuses the whole entry for one block outside it, so it would never sync.
         self.conn
             .prepare(
                 "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', b.block_start, 'unixepoch'), b.active_seconds
                  FROM activity_blocks b JOIN time_entries e ON e.client_id = b.client_id
                  WHERE b.client_id = ?1
-                   AND b.block_start < e.stopped_at AND b.block_start + ?2 > e.started_at
+                   AND b.block_start < CAST(strftime('%s', ?3) AS INTEGER) AND b.block_start + ?2 > e.started_at
                  ORDER BY b.block_start",
             )?
-            .query_map((client_id, BLOCK), |row| {
+            .query_map((client_id, BLOCK, stopped_at), |row| {
                 Ok(ActivityBlock {
                     block_start: row.get(0)?,
                     active_seconds: row.get(1)?,
@@ -396,20 +396,30 @@ impl Store {
 
     /// The stopped time entries of the current account and server the server does not have yet, oldest first.
     pub fn unsynced(&self) -> rusqlite::Result<Vec<TimeEntry>> {
+        self.for_server("stopped_at IS NOT NULL AND synced = 0", 0)
+    }
+
+    /// The running entry of the current account and server as if it stopped at `now`, to report it (Q185).
+    pub fn running_entry(&self, now: i64) -> rusqlite::Result<Option<TimeEntry>> {
+        Ok(self.for_server("stopped_at IS NULL", now)?.pop())
+    }
+
+    /// Entries of the current account and server that match `condition`, oldest first; a running one stops at `now`.
+    fn for_server(&self, condition: &str, now: i64) -> rusqlite::Result<Vec<TimeEntry>> {
         let rows: Vec<(TimeEntry, bool)> = self
             .conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT client_id, task_id,
                         strftime('%Y-%m-%dT%H:%M:%SZ', started_at, 'unixepoch'),
-                        strftime('%Y-%m-%dT%H:%M:%SZ', stopped_at, 'unixepoch'),
+                        strftime('%Y-%m-%dT%H:%M:%SZ', COALESCE(stopped_at, max(?3, started_at + 1)), 'unixepoch'),
                         activity_known
                  FROM time_entries
-                 WHERE stopped_at IS NOT NULL AND synced = 0
+                 WHERE {condition}
                    AND (account IS NULL OR account = ?1)
                    AND (server IS NULL OR server = ?2)
-                 ORDER BY started_at",
-            )?
-            .query_map((&self.account, &self.server), |row| {
+                 ORDER BY started_at"
+            ))?
+            .query_map((&self.account, &self.server, now), |row| {
                 let entry = TimeEntry {
                     client_id: row.get(0)?,
                     task_id: row.get(1)?,
@@ -423,7 +433,7 @@ impl Store {
         rows.into_iter()
             .map(|(mut entry, known)| {
                 if known {
-                    entry.activity = Some(self.activity(&entry.client_id)?);
+                    entry.activity = Some(self.activity(&entry.client_id, &entry.stopped_at)?);
                 }
                 Ok(entry)
             })
@@ -437,6 +447,17 @@ impl Store {
             [client_id],
         )?;
         Ok(())
+    }
+
+    /// Stops the running entry where the server ended it; false when it was stopped here in the meantime.
+    pub fn end_running(&self, client_id: &str, stopped_at: &str) -> rusqlite::Result<bool> {
+        let ended = self.conn.execute(
+            "UPDATE time_entries
+             SET stopped_at = max(CAST(strftime('%s', ?2) AS INTEGER), started_at + 1), synced = 1
+             WHERE client_id = ?1 AND stopped_at IS NULL",
+            [client_id, stopped_at],
+        )?;
+        Ok(ended == 1)
     }
 
     fn shot_path(&self, client_id: &str) -> PathBuf {
@@ -472,17 +493,22 @@ impl Store {
     }
 
     /// The screenshots of the current account and server whose time entry the server has, oldest first (Q106).
-    pub fn unsynced_screenshots(&self) -> rusqlite::Result<Vec<Screenshot>> {
+    ///
+    /// `reported` is the running entry when the server just got its report (Q188).
+    pub fn unsynced_screenshots(
+        &self,
+        reported: Option<&str>,
+    ) -> rusqlite::Result<Vec<Screenshot>> {
         self.conn
             .prepare(
                 "SELECT s.client_id, s.entry_client_id,
                         strftime('%Y-%m-%dT%H:%M:%SZ', s.taken_at, 'unixepoch')
                  FROM screenshots s JOIN time_entries e ON e.client_id = s.entry_client_id
-                 WHERE e.synced = 1 AND (e.account IS NULL OR e.account = ?1)
+                 WHERE (e.synced = 1 OR e.client_id = ?3) AND (e.account IS NULL OR e.account = ?1)
                    AND (e.server IS NULL OR e.server = ?2)
-                 ORDER BY s.taken_at",
+                 ORDER BY s.taken_at, s.rowid",
             )?
-            .query_map((&self.account, &self.server), |row| {
+            .query_map((&self.account, &self.server, reported), |row| {
                 let client_id: String = row.get(0)?;
                 Ok(Screenshot {
                     path: self.shot_path(&client_id),
@@ -1189,7 +1215,7 @@ mod tests {
         store.stop(1_200).unwrap();
         let entry = store.unsynced().unwrap().remove(0).client_id;
         store.mark_synced(&entry).unwrap();
-        let [shot] = &store.unsynced_screenshots().unwrap()[..] else {
+        let [shot] = &store.unsynced_screenshots(None).unwrap()[..] else {
             panic!("expected one screenshot");
         };
         assert_eq!(shot.entry_client_id, entry);
@@ -1214,12 +1240,12 @@ mod tests {
         let store = Store::open(&db_path("shot-waits")).unwrap();
         store.start(11, 1_000).unwrap();
         store.add_screenshot(1_100, JPEG).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(store.unsynced_screenshots(None).unwrap(), vec![]);
         store.stop(1_200).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(store.unsynced_screenshots(None).unwrap(), vec![]);
         let entry = store.unsynced().unwrap().remove(0).client_id;
         store.mark_synced(&entry).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap().len(), 1);
+        assert_eq!(store.unsynced_screenshots(None).unwrap().len(), 1);
     }
 
     #[test]
@@ -1231,9 +1257,9 @@ mod tests {
         store
             .mark_synced(&store.unsynced().unwrap()[0].client_id)
             .unwrap();
-        let shot = store.unsynced_screenshots().unwrap().remove(0);
+        let shot = store.unsynced_screenshots(None).unwrap().remove(0);
         store.forget_screenshot(&shot.client_id).unwrap();
-        assert_eq!(store.unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(store.unsynced_screenshots(None).unwrap(), vec![]);
         assert!(!shot.path.exists());
     }
 }

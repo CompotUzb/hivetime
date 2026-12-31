@@ -43,15 +43,50 @@ What each system needs at run time:
 
 ## Server
 
+Local setup needs [uv](https://docs.astral.sh/uv/) and Node.js 22.12 or newer. Build the dashboard before the server starts: without `web/dist` it answers 503.
+
 ```sh
-cd server
+cd web
+npm ci
+npm run build                                   # the dashboard, into web/dist
+cd ../server
 uv run pytest                                   # tests
 uv run alembic upgrade head                     # migrate the local SQLite file
 uv run python -m app.cli create-owner --email you@example.com --organization Hive   # first Owner, asks the password
 uv run uvicorn app.main:app --port 8300         # run: dashboard at http://127.0.0.1:8300/, API docs at /docs
-docker compose up --build                       # same in Docker, data in the `data` volume
+docker compose up --build                       # in Docker, on Postgres 17 with a daily backup; set POSTGRES_PASSWORD in server/.env first
 ```
 
-Settings are in `server/.env.example`. There is no sign-up: the Owner adds Members (`POST /api/members`) and removes them (`DELETE /api/members/{id}`), which ends their login but keeps their hours.
+First steps once it runs:
+
+1. Open http://127.0.0.1:8300/ and log in as the Owner.
+2. Create a project and its tasks on the Projects page, and add people on the Members page. The same is possible through the API at http://127.0.0.1:8300/docs.
+3. In the desktop app, click Change server on the login card, enter `http://127.0.0.1:8300` and log in.
+
+Settings are in `server/.env.example`. Screenshots are kept in `screenshots/` beside the SQLite file unless `SCREENSHOTS_DIR` says otherwise. There is no sign-up: the Owner adds and removes Members on the Members page (or with `POST /api/members` and `DELETE /api/members/{id}`). Removing ends their login but keeps their hours.
 
 In Docker: `docker compose exec server python -m app.cli create-owner --email ... --organization ...`.
+
+### Moving a Docker server from SQLite to Postgres
+
+Servers from before Postgres keep their data in `hivetime.db` in the `data` volume. Without the move, the new version starts empty. The desktop apps keep tracking and upload once the server is back. In `server/`, with `POSTGRES_PASSWORD` (letters and digits) in `.env`:
+
+```sh
+docker compose build && docker compose stop server
+docker compose run --rm -e DATABASE_URL=sqlite:////data/hivetime.db server alembic upgrade head   # bring the old file up to date
+docker compose run --rm server python -m app.cli move-to-postgres --from /data/hivetime.db
+docker compose up -d
+```
+
+The copy is all or nothing, and the SQLite file stays as a backup. Screenshot files stay where they are. Daily dumps are in the `backups` volume, 14 days of them.
+
+### Forgotten passwords and removed people
+
+There is no self-service password reset. Whoever administers the server runs these in `server/`, or in Docker as above:
+
+```sh
+uv run python -m app.cli set-password --email bob@example.com     # asks the new password, ends all their logins
+uv run python -m app.cli restore-member --email bob@example.com   # undoes a removal, their past hours are kept
+```
+
+A restored person logs in with the password they last had. If it may have leaked, run `set-password` before `restore-member`.

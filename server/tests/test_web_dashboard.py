@@ -104,7 +104,7 @@ def test_recent_activity_shows_a_screenshot_with_its_person_task_time_and_activi
     # 09:44 UTC is 14:44 in Tashkent; 200 active of the 600 tracked seconds in the 09:40 block.
     assert shots == [
         {"id": shot["id"], "user_id": shot["user_id"], "person": MEMBER["email"], "project": "Website",
-         "task": "Design", "date": "2026-12-08", "time": "14:44", "percent": 33}
+         "task": "Design", "date": "2026-12-08", "time": "14:44", "percent": 33, "images": [shot["id"]]}
     ]
 
 
@@ -117,6 +117,19 @@ def test_recent_activity_keeps_the_latest_six_newest_first(client, owner, member
     times = [s["time"] for s in data(client)["shots"]]
 
     assert times == ["15:01", "14:51", "14:41", "14:31", "14:21", "14:11"]
+
+
+def test_the_monitors_of_one_moment_are_one_screenshot(client, owner, member, task):  # noqa: F811
+    entry_with_activity(client, member, task)
+    ids = [
+        uploaded_shot(client, member, client_id=f"7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5{n}")["id"] for n in range(2)
+    ]
+    uploaded_shot(client, member, client_id="7c2d1e4f-5a6b-4c7d-8e9f-0a1b2c3d4e59", taken_at=shot_at(1))
+    signed_in(client)
+
+    shots = data(client)["shots"]
+
+    assert [(s["id"], s["images"]) for s in shots] == [(ids[0], ids), (shots[1]["id"], [shots[1]["id"]])]
 
 
 def test_my_shots_hold_only_the_viewers_own_screenshots(client, owner, member, task):  # noqa: F811
@@ -147,3 +160,43 @@ def test_a_member_gets_no_image_of_someone_elses_screenshot(client, owner, membe
     signed_in(client, MEMBER["email"], MEMBER["password"])
 
     assert client.get(f"/dashboard/screenshots/{shot['id']}/image").status_code == 404
+
+
+# Past weeks (Q190)
+
+
+def week_data(client, week):
+    response = client.get("/dashboard/data", params={"week": week}, follow_redirects=False)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_another_week_shows_its_own_hours_and_screenshots(client, owner, member, task):  # noqa: F811
+    entry_with_activity(client, member, task)
+    uploaded_shot(client, member)
+    signed_in(client)
+
+    body = week_data(client, "2026-12-10")
+
+    assert (body["week"], body["current"]) == ("2026-12-07", False)
+    assert sum(p["tracked"] for p in this_week(body)) == 5400
+    assert len(body["shots"]) == 1
+
+
+def test_another_week_leaves_out_screenshots_of_the_week_before(client, owner, member, task):  # noqa: F811
+    entry_with_activity(client, member, task)
+    uploaded_shot(client, member)
+    signed_in(client)
+
+    body = week_data(client, "2026-12-14")
+
+    assert this_week(body) == []
+    assert body["shots"] == []
+
+
+def test_asking_for_this_week_is_the_same_as_not_asking(client, owner):  # noqa: F811
+    signed_in(client)
+    plain = client.get("/dashboard/data").json()
+
+    assert plain["current"] is True
+    assert week_data(client, plain["week"]) == plain
