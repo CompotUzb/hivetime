@@ -2,10 +2,11 @@
 
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -23,6 +24,26 @@ class StopNotAfterStart(Exception):
 
 class BadActivity(Exception):
     """An activity block is off the 10-minute grid, outside its entry, or given twice."""
+
+
+class StillRunning(Exception):
+    """The time entry is running, so it can not be changed yet (Q75)."""
+
+
+# An app reports once a minute; after this long without a report nobody is taken to be tracking (Q74).
+QUIET_AFTER = timedelta(minutes=5)
+
+
+def is_live(entry: TimeEntry) -> bool:
+    """Tell whether someone is tracking an entry right now.
+
+    Args:
+        entry: The time entry.
+
+    Returns:
+        True when it is running and its app reported in the last 5 minutes.
+    """
+    return entry.running_at is not None and datetime.now(UTC) - entry.running_at < QUIET_AFTER
 
 
 def _activity_blocks(
@@ -110,8 +131,9 @@ def upload_entry(
     started_at: datetime,
     stopped_at: datetime,
     activity: list[tuple[datetime, int]] | None = None,
+    running: bool = False,
 ) -> tuple[TimeEntry, bool]:
-    """Store a time entry from sync, once per client id and user.
+    """Store a time entry from sync, once per client id and user. A running one is replaced by each new upload (Q185).
 
     Args:
         session: Database session.
@@ -121,9 +143,10 @@ def upload_entry(
         started_at: When the entry starts.
         stopped_at: When the entry stops.
         activity: Block start and active seconds per 10-minute block, or None when the app could not measure input.
+        running: Whether the timer still runs; stopped_at is then the moment of this report.
 
     Returns:
-        The stored entry, and whether this upload created it. An upload of a known client id returns the stored entry unchanged.
+        The stored entry, and whether this upload created it. An upload of a finished entry returns it unchanged.
 
     Raises:
         TaskNotFound: If the task id is unknown or belongs to another organization.
@@ -132,27 +155,74 @@ def upload_entry(
     """
     find_task(session, user.organization_id, task_id)
     _check_times(started_at, stopped_at)
+    # Here because screenshots.py imports this module.
+    from app.services import screenshots
+
+    blocks = _activity_blocks(activity or [], started_at, stopped_at)
     entry = TimeEntry(
         client_id=client_id,
         user_id=user.id,
         task_id=task_id,
         started_at=started_at,
         stopped_at=stopped_at,
+        running_at=datetime.now(UTC) if running else None,
         activity_known=activity is not None,
-        activity=_activity_blocks(activity or [], started_at, stopped_at),
+        activity=blocks,
     )
     session.add(entry)
+    created = True
+    dropped: list[Path] = []
     try:
-        session.commit()
+        session.flush()
     except IntegrityError:
         # Insert first and look up on conflict, so two uploads racing each other still end as one entry.
         session.rollback()
-        return session.scalars(select(TimeEntry).filter_by(user_id=user.id, client_id=client_id)).one(), False
-    return entry, True
+        created = False
+        # Locked, so an edit made on the web at the same moment is not overwritten.
+        known = select(TimeEntry).filter_by(user_id=user.id, client_id=client_id).with_for_update()
+        entry = session.scalars(known).one()
+        if not entry.running:
+            return entry, False
+        _check_times(entry.started_at, stopped_at)
+        dropped = screenshots.drop_after(session, entry, stopped_at)
+        session.execute(delete(ActivityBlock).where(ActivityBlock.entry_id == entry.id))
+        session.expire(entry, ["activity"])
+        entry.activity = _activity_blocks(activity or [], entry.started_at, stopped_at)
+        entry.activity_known = activity is not None
+        entry.stopped_at = stopped_at
+        entry.running_at = datetime.now(UTC) if running else None
+    if running:
+        _end_earlier(session, entry)
+    session.commit()
+    for file in dropped:
+        file.unlink(missing_ok=True)
+    return entry, created
+
+
+def _end_earlier(session: Session, entry: TimeEntry) -> None:
+    """Keep one running entry per person: the later Start wins and the earlier entry ends where it begins (Q186).
+
+    Args:
+        session: Database session.
+        entry: The entry just reported as running, which may be the earlier one.
+    """
+    others = select(TimeEntry).where(
+        TimeEntry.user_id == entry.user_id, TimeEntry.id != entry.id, TimeEntry.running_at.is_not(None)
+    )
+    for other in session.scalars(others).all():
+        earlier, later = sorted((entry, other), key=lambda e: (e.started_at, e.id))
+        earlier.running_at = None
+        # Two Starts in the same second leave the earlier entry one second, never zero.
+        end = max(later.started_at, earlier.started_at + timedelta(seconds=1))
+        earlier.stopped_at = min(earlier.stopped_at, end)
 
 
 def list_entries(
-    session: Session, user: User, start: datetime | None = None, stop: datetime | None = None
+    session: Session,
+    user: User,
+    start: datetime | None = None,
+    stop: datetime | None = None,
+    person_id: int | None = None,
 ) -> Sequence[TimeEntry]:
     """List the time entries a user may see.
 
@@ -161,6 +231,7 @@ def list_entries(
         user: The logged-in user.
         start: If given, only entries that still ran at or after this moment.
         stop: If given, only entries that started before this moment.
+        person_id: If given, only entries of this person.
 
     Returns:
         The entries, newest first, with their user, task and project loaded.
@@ -174,7 +245,24 @@ def list_entries(
         entries = entries.where(TimeEntry.stopped_at > start)
     if stop:
         entries = entries.where(TimeEntry.started_at < stop)
+    if person_id is not None:
+        entries = entries.where(TimeEntry.user_id == person_id)
     return session.scalars(entries.order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())).all()
+
+
+def list_live(session: Session, user: User) -> Sequence[TimeEntry]:
+    """List the time entries being tracked right now that a user may see.
+
+    Args:
+        session: Database session.
+        user: The logged-in user.
+
+    Returns:
+        The entries, longest running first, with their user, task and project loaded.
+    """
+    live = _visible(user).where(TimeEntry.running_at > datetime.now(UTC) - QUIET_AFTER)
+    live = live.options(selectinload(TimeEntry.user), selectinload(TimeEntry.task).selectinload(Task.project))
+    return session.scalars(live.order_by(TimeEntry.started_at, TimeEntry.id)).all()
 
 
 def _record(session: Session, user: User, entry: TimeEntry, action: ChangeAction, reason: str) -> TimeEntryChange:
@@ -211,8 +299,8 @@ def list_changes(
     Args:
         session: Database session.
         user: The logged-in user. An Owner gets the organization's, a Member those of their own entries.
-        start: If given, only changes made at or after this moment.
-        stop: If given, only changes made before this moment.
+        start: With `stop`, only changes to time inside this window, before or after the change.
+        stop: Moment the window ends.
 
     Returns:
         The changes, newest first, with the entry, its user, task and project and the changer loaded.
@@ -231,10 +319,14 @@ def list_changes(
         changes = changes.where(User.organization_id == user.organization_id)
     else:
         changes = changes.where(TimeEntry.user_id == user.id)
-    if start:
-        changes = changes.where(TimeEntryChange.changed_at >= start)
-    if stop:
-        changes = changes.where(TimeEntryChange.changed_at < stop)
+    if start and stop:
+        # The new times are null for a delete, which leaves the old ones to match.
+        changes = changes.where(
+            or_(
+                and_(TimeEntryChange.old_stopped_at > start, TimeEntryChange.old_started_at < stop),
+                and_(TimeEntryChange.new_stopped_at > start, TimeEntryChange.new_started_at < stop),
+            )
+        )
     return session.scalars(changes.order_by(TimeEntryChange.changed_at.desc(), TimeEntryChange.id.desc())).all()
 
 
@@ -254,12 +346,17 @@ def edit_entry(session: Session, user: User, entry_id: int, changes: dict[str, A
     Raises:
         TimeEntryNotFound: If the id is unknown or the user may not see the entry.
         StopNotAfterStart: If the stop would be at or before the start.
+        StillRunning: If someone is tracking the entry right now.
     """
     entry = _entry(session, user, entry_id)
+    if is_live(entry):
+        raise StillRunning
     _check_times(changes.get("started_at", entry.started_at), changes.get("stopped_at", entry.stopped_at))
     change = _record(session, user, entry, ChangeAction.EDIT, reason)
     for column, value in changes.items():
         setattr(entry, column, value)
+    # An app that comes back later must not move the times a person set.
+    entry.running_at = None
     change.new_started_at, change.new_stopped_at = entry.started_at, entry.stopped_at
     session.commit()
     return entry
@@ -276,8 +373,12 @@ def delete_entry(session: Session, user: User, entry_id: int, reason: str) -> No
 
     Raises:
         TimeEntryNotFound: If the id is unknown or the user may not see the entry.
+        StillRunning: If someone is tracking the entry right now.
     """
     entry = _entry(session, user, entry_id)
+    if is_live(entry):
+        raise StillRunning
     _record(session, user, entry, ChangeAction.DELETE, reason)
     entry.deleted_at = datetime.now(UTC)
+    entry.running_at = None
     session.commit()

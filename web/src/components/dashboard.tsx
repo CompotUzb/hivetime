@@ -1,12 +1,15 @@
 import { useState } from "react"
+import { Dialog } from "@base-ui/react/dialog"
 import {
   CaretDown,
   CaretRight,
   TrendDown,
   TrendUp,
+  XIcon,
 } from "@phosphor-icons/react"
 
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardAction,
@@ -31,6 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   activity,
   change,
@@ -44,6 +48,7 @@ import {
   taskName,
   taskRows,
   type GroupKey,
+  type LiveRow,
   type Piece,
   type SheetRow,
   type Shot,
@@ -125,7 +130,17 @@ function Spark({
   )
 }
 
-export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
+const weekWord = (current: boolean) => (current ? "this week" : "that week")
+
+export function Tiles({
+  pieces,
+  today,
+  current,
+}: {
+  pieces: Piece[]
+  today: number
+  current: boolean
+}) {
   const now = pieces.filter((p) => p.week === 0)
   const before = pieces.filter((p) => p.week === -1)
   const s = sum(now)
@@ -145,7 +160,7 @@ export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
       show: (v: number | null) => (v === null ? "not measured" : `${v}%`),
     },
     {
-      label: "Worked this week",
+      label: `Worked ${weekWord(current)}`,
       value: hms(s.tracked),
       change: change(s.tracked, b.tracked, hms),
       days: perDay((l) => sum(l).tracked),
@@ -177,7 +192,7 @@ export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
                     className={
                       t.change.up ? "text-primary" : "text-muted-foreground"
                     }
-                    aria-label={`${t.change.up ? "Up" : "Down"} ${t.change.text.slice(2)} from last week`}
+                    aria-label={`${t.change.up ? "Up" : "Down"} ${t.change.text.slice(2)} from the week before`}
                   >
                     {t.change.up ? (
                       <TrendUp data-icon="inline-start" />
@@ -205,7 +220,67 @@ export function Tiles({ pieces, today }: { pieces: Piece[]; today: number }) {
   )
 }
 
-export function RecentActivity({ shots }: { shots: Shot[] }) {
+const imageUrl = (id: number) => `/dashboard/screenshots/${id}/image`
+
+// One screenshot, large, over the page; a tab per monitor when there are more (Q189).
+function ShotViewer({ shot }: { shot: Shot }) {
+  return (
+    <Dialog.Portal>
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/80" />
+      <Dialog.Popup className="fixed inset-2 z-50 flex flex-col gap-3 rounded-lg border bg-popover p-3 text-xs outline-none sm:inset-6 sm:p-4">
+        <Tabs defaultValue={shot.images[0]} className="min-h-0 flex-1 gap-3">
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="m-0 truncate text-sm font-medium">
+                {taskName(shot.task)}
+                <span className="text-muted-foreground"> · {shot.project}</span>
+              </Dialog.Title>
+              <Dialog.Description className="m-0 truncate text-muted-foreground">
+                {shot.person} · {stamp(shot.date, shot.time)} · activity{" "}
+                {shot.percent === null ? "not measured" : `${shot.percent}%`}
+              </Dialog.Description>
+            </div>
+            {shot.images.length > 1 && (
+              <TabsList
+                aria-label="Screen"
+                className="order-last w-full sm:order-none sm:w-fit"
+              >
+                {shot.images.map((id, i) => (
+                  <TabsTrigger key={id} value={id} className="px-2.5">
+                    Screen {i + 1}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            )}
+            <Dialog.Close
+              render={<Button variant="ghost" size="icon" title="Close" />}
+            >
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </Dialog.Close>
+          </div>
+          {shot.images.map((id, i) => (
+            <TabsContent key={id} value={id} className="min-h-0">
+              <img
+                src={imageUrl(id)}
+                alt={`Screen ${i + 1} at ${shot.time}`}
+                className="size-full object-contain"
+              />
+            </TabsContent>
+          ))}
+        </Tabs>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  )
+}
+
+export function RecentActivity({
+  shots,
+  current,
+}: {
+  shots: Shot[]
+  current: boolean
+}) {
   return (
     <Card>
       <CardHeader>
@@ -217,39 +292,48 @@ export function RecentActivity({ shots }: { shots: Shot[] }) {
       <CardContent>
         {shots.length === 0 ? (
           <Empty>
-            No screenshots yet. They appear here once the desktop app takes
-            them.
+            {current
+              ? "No screenshots yet. They appear here once the desktop app takes them."
+              : "No screenshots that week."}
           </Empty>
         ) : (
           <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 sm:grid-cols-3">
             {shots.map((s) => (
               <li key={s.id}>
-                <a
-                  href={`/dashboard/screenshots/${s.id}/image`}
-                  target="_blank"
-                  rel="noopener"
-                  aria-label={`Screenshot ${s.time}, ${s.person}, ${taskName(s.task)}, activity ${s.percent === null ? "not measured" : `${s.percent}%`}`}
-                  className="group/shot @container relative block aspect-[16/10] overflow-hidden rounded-md border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <img
-                    src={`/dashboard/screenshots/${s.id}/image`}
-                    alt=""
-                    loading="lazy"
-                    className="size-full object-cover"
-                  />
-                  {/* Dim with the pill and stamp on hover and keyboard focus (Q125). */}
-                  <span className="absolute inset-0 flex flex-col items-center justify-center bg-[#111111b3] opacity-0 transition-opacity duration-150 group-hover/shot:opacity-100 group-focus-visible/shot:opacity-100 motion-reduce:transition-none">
-                    <span className="rounded-full bg-background px-2.5 py-1 text-xs">
-                      View screen
+                <Dialog.Root>
+                  <Dialog.Trigger
+                    aria-label={`Screenshot ${s.time}, ${s.person}, ${taskName(s.task)}, activity ${s.percent === null ? "not measured" : `${s.percent}%`}`}
+                    className="group/shot @container relative block aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-md border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <img
+                      src={imageUrl(s.id)}
+                      alt=""
+                      loading="lazy"
+                      className="size-full object-cover"
+                    />
+                    {/* Dim with the pill and stamp on hover and keyboard focus (Q125). */}
+                    <span className="absolute inset-0 flex flex-col items-center justify-center bg-[#111111b3] opacity-0 transition-opacity duration-150 group-hover/shot:opacity-100 group-focus-visible/shot:opacity-100 motion-reduce:transition-none">
+                      <span className="rounded-full bg-background px-2.5 py-1 text-xs">
+                        View screen
+                      </span>
+                      <span className="absolute bottom-1.5 hidden font-mono text-[11px] whitespace-nowrap text-white @min-[11rem]:block">
+                        {stamp(s.date, s.time)}
+                      </span>
                     </span>
-                    <span className="absolute bottom-1.5 hidden font-mono text-[11px] whitespace-nowrap text-white @min-[11rem]:block">
-                      {stamp(s.date, s.time)}
-                    </span>
-                  </span>
-                  <Badge className="absolute top-1.5 right-1.5 font-mono">
-                    {s.percent === null ? "–" : `${s.percent}%`}
-                  </Badge>
-                </a>
+                    {s.images.length > 1 && (
+                      <Badge
+                        variant="secondary"
+                        className="absolute top-1.5 left-1.5"
+                      >
+                        {s.images.length} screens
+                      </Badge>
+                    )}
+                    <Badge className="absolute top-1.5 right-1.5 font-mono">
+                      {s.percent === null ? "–" : `${s.percent}%`}
+                    </Badge>
+                  </Dialog.Trigger>
+                  <ShotViewer shot={s} />
+                </Dialog.Root>
               </li>
             ))}
           </ul>
@@ -314,7 +398,11 @@ export function Timesheet({
                     {r.start}
                   </TableCell>
                   <TableCell className="text-right font-mono">
-                    {r.stop}
+                    {r.running ? (
+                      <span className="text-primary">Running</span>
+                    ) : (
+                      r.stop
+                    )}
                   </TableCell>
                   <TableCell className="text-right font-mono">
                     {hms(r.seconds)}
@@ -329,32 +417,66 @@ export function Timesheet({
   )
 }
 
-export function TeamNow() {
-  // Running timers reach the server with backend PR 6 (Q140); until then nobody shows here.
+export function TeamNow({ rows }: { rows: LiveRow[] }) {
   return (
     <Card className="flex-[1_1_240px]">
       <CardHeader>
         <CardTitle>Team now</CardTitle>
         <CardDescription>Who is tracking right now</CardDescription>
       </CardHeader>
-      <CardContent>
-        <Empty>Live timers show here once the desktop app reports them.</Empty>
+      <CardContent className="px-0">
+        {rows.length === 0 ? (
+          <Empty>Nobody is tracking right now.</Empty>
+        ) : (
+          <ul className="m-0 flex list-none flex-col p-0">
+            {rows.map((r) => (
+              <li
+                key={r.user_id}
+                className="flex items-center justify-between gap-3 border-b px-4 py-2.5 last:border-b-0"
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium" title={r.person}>
+                    {r.person}
+                  </span>
+                  <span
+                    className="truncate text-muted-foreground"
+                    title={`${taskName(r.task)} · ${r.project}`}
+                  >
+                    {taskName(r.task)} · {r.project}
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-col text-right font-mono">
+                  <span className="text-primary">{hm(r.seconds)}</span>
+                  <span className="text-muted-foreground">since {r.since}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   )
 }
 
-export function MyTasks({ pieces }: { pieces: Piece[] }) {
+export function MyTasks({
+  pieces,
+  current,
+}: {
+  pieces: Piece[]
+  current: boolean
+}) {
   const rows = taskRows(pieces.filter((p) => p.week === 0))
   return (
     <Card className="flex-[1_1_240px]">
       <CardHeader>
         <CardTitle>My tasks</CardTitle>
-        <CardDescription>What you worked on this week</CardDescription>
+        <CardDescription>
+          What you worked on {weekWord(current)}
+        </CardDescription>
       </CardHeader>
       <CardContent className="px-0">
         {rows.length === 0 ? (
-          <Empty>No tasks tracked this week.</Empty>
+          <Empty>No tasks tracked {weekWord(current)}.</Empty>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {rows.map((r) => (
@@ -564,7 +686,7 @@ function GroupTable({
         </TableHeader>
         <TableBody>
           {groups(pieces, first, city).flatMap((g, i) => {
-            const id = `${first}|${g.name}|${g.sub}`
+            const id = `${first}|${g.id}`
             const isOpen = open[id] ?? i === 0
             const s = sum(g.pieces)
             const rows = [
@@ -600,7 +722,7 @@ function GroupTable({
                 const cs = sum(c.pieces)
                 rows.push(
                   <TableRow
-                    key={`${id}/${c.name}|${c.sub}`}
+                    key={`${id}/${c.id}`}
                     className="bg-muted/30"
                   >
                     <TableCell className="max-w-[460px] truncate pl-10!">
@@ -641,18 +763,21 @@ export function ThisWeek(props: {
   everyone: boolean
   member: boolean
   city: string
+  current: boolean
 }) {
   const week = props.pieces.filter((p) => p.week === 0)
   return (
     <Card className="flex-[3_1_640px] pb-0">
       <CardHeader>
-        <CardTitle>This week</CardTitle>
+        <CardTitle>{props.current ? "This week" : "That week"}</CardTitle>
         <CardDescription>Every tracked hour, Monday to Sunday</CardDescription>
       </CardHeader>
       {week.length === 0 ? (
         <CardContent>
           <Empty>
-            No time tracked yet. People track with the hivetime desktop app.
+            {props.current
+              ? "No time tracked yet. People track with the hivetime desktop app."
+              : "No time tracked that week."}
           </Empty>
         </CardContent>
       ) : (

@@ -18,9 +18,25 @@ def label(user: User) -> str:
         user: The person.
 
     Returns:
-        Their email, with " (removed)" after it once removed.
+        Their name, or their email without one (Q192), with " (removed)" after it once removed.
     """
-    return f"{user.email} (removed)" if user.removed else user.email
+    name = user.name or user.email
+    return f"{name} (removed)" if user.removed else name
+
+
+def viewer(user: User) -> dict[str, Any]:
+    """Describe the logged-in user for the web app's sidebar and role checks.
+
+    Args:
+        user: The logged-in user.
+
+    Returns:
+        Their id, email, name, role and organization name.
+    """
+    return {
+        "id": user.id, "email": user.email, "name": user.name, "role": user.role.value,
+        "organization": user.organization.name,
+    }
 
 
 # Entries carry no timezone yet; until they do, every entry is read on Tashkent's clock (Q91).
@@ -53,19 +69,22 @@ def _hour_pieces(entry: TimeEntry, start: datetime, stop: datetime) -> list[tupl
     return pieces
 
 
-def overview(session: Session, user: User, today: date) -> dict[str, Any]:
+def overview(session: Session, user: User, today: date, week: date | None = None) -> dict[str, Any]:
     """Collect what the Dashboard page shows: this week's and last week's hours per clock hour, and today's entries.
 
     Args:
         session: Database session.
         user: The logged-in user. An Owner gets the organization, a Member their own time.
-        today: The viewer's today; its Monday starts the week.
+        today: The viewer's today.
+        week: Any day of the week to show; defaults to today's week.
 
     Returns:
-        The viewer, the week's Monday, the hour pieces of both weeks, today's timesheet rows and the latest
-        screenshots in scope and of the viewer.
+        The viewer, the week's Monday, whether it is the current week, the hour pieces of both weeks, today's timesheet rows, who is tracking now
+        and the latest screenshots in scope and of the viewer.
     """
-    monday = today - timedelta(days=today.weekday())
+    day = week or today
+    monday = day - timedelta(days=day.weekday())
+    current = monday <= today < monday + timedelta(days=7)
     week_start = datetime.combine(monday, time(), ENTRY_ZONE)
     start, stop = week_start - timedelta(days=7), week_start + timedelta(days=7)
     pieces: dict[tuple[Any, ...], list[float | None]] = {}
@@ -84,11 +103,14 @@ def overview(session: Session, user: User, today: date) -> dict[str, Any]:
                 "user_id": entry.user_id, "person": who[1], "project": who[2], "task": who[3],
                 "start": begin.strftime("%H:%M"), "stop": end.strftime("%H:%M"),
                 "seconds": round((entry.stopped_at - entry.started_at).total_seconds()),
+                "running": time_entries.is_live(entry),
             })
-    shots = screenshots.list_screenshots(session, user, start, stop)
+    # Early in this week the latest screenshots are last week's; another week shows only its own.
+    shots = screenshots.list_screenshots(session, user, start if current else week_start, stop)
     return {
-        "me": {"id": user.id, "email": user.email, "role": user.role.value, "organization": user.organization.name},
+        "me": viewer(user),
         "week": monday.isoformat(),
+        "current": current,
         "today": today.isoformat(),
         "city": ENTRY_CITY,
         "pieces": [
@@ -97,6 +119,12 @@ def overview(session: Session, user: User, today: date) -> dict[str, Any]:
             for k, v in sorted(pieces.items(), key=lambda kv: (kv[0][4], kv[0][5], kv[0][6], kv[0][1]))
         ],
         "timesheet": timesheet[-TIMESHEET_ROWS:],
+        "team": [
+            {"user_id": e.user_id, "person": label(e.user), "project": e.task.project.name, "task": e.task.name,
+             "since": e.started_at.astimezone(ENTRY_ZONE).strftime("%H:%M"),
+             "seconds": round((e.stopped_at - e.started_at).total_seconds())}
+            for e in time_entries.list_live(session, user)
+        ],
         "shots": _recent(shots),
         "my_shots": _recent([shot for shot in shots if shot.user_id == user.id]),
     }
@@ -109,17 +137,66 @@ def _recent(shots: Sequence[Screenshot]) -> list[dict[str, Any]]:
         shots: Screenshots, oldest first, with their entry, user, task and activity loaded.
 
     Returns:
-        The latest six, newest first, each with its person, task, local date and time and block activity %.
+        The latest six moments, newest first, each with its person, task, local date and time, block activity % and
+        the ids of its images, one per monitor (Q189).
     """
+    moments: dict[tuple[int, datetime], list[Screenshot]] = {}
+    for shot in shots:
+        moments.setdefault((shot.entry_id, shot.taken_at), []).append(shot)
     recent = []
-    for shot in list(shots)[::-1][:RECENT_SHOTS]:
+    for images in list(moments.values())[::-1][:RECENT_SHOTS]:
+        shot = images[0]
         taken = shot.taken_at.astimezone(ENTRY_ZONE)
         recent.append({
             "id": shot.id, "user_id": shot.user_id, "person": label(shot.entry.user),
             "project": shot.entry.task.project.name, "task": shot.entry.task.name,
             "date": taken.date().isoformat(), "time": taken.strftime("%H:%M"), "percent": block_percent(shot),
+            "images": [image.id for image in images],
         })
     return recent
+
+
+def _seconds_since(entry: TimeEntry, moment: datetime) -> float:
+    """Count the seconds an entry tracked after a moment.
+
+    Args:
+        entry: The time entry.
+        moment: Where to start counting.
+
+    Returns:
+        The seconds, 0 when it ended before.
+    """
+    return max((entry.stopped_at - max(entry.started_at, moment)).total_seconds(), 0)
+
+
+def person_hours(session: Session, user: User, person: User) -> dict[str, int | None]:
+    """Add up a person's hours for their Profile page (Q197).
+
+    Args:
+        session: Database session.
+        user: The logged-in user, who may see the person's time.
+        person: Whose hours.
+
+    Returns:
+        Seconds this week, this month and in all, and this week's activity %, None when nothing was measured.
+    """
+    today = local_today()
+    week = datetime.combine(today - timedelta(days=today.weekday()), time(), ENTRY_ZONE)
+    month = datetime.combine(today.replace(day=1), time(), ENTRY_ZONE)
+    in_week = in_month = total = measured = active = 0.0
+    # shortcut: reads all of a person's entries each time; sum in SQL once someone has tens of thousands.
+    for entry in time_entries.list_entries(session, user, person_id=person.id):
+        this_week = _seconds_since(entry, week)
+        in_week += this_week
+        in_month += _seconds_since(entry, month)
+        total += _seconds_since(entry, entry.started_at)
+        if entry.activity_known:
+            measured += this_week
+            active += active_seconds(entry, week, entry.stopped_at)
+    return {
+        "week": round(in_week), "month": round(in_month), "total": round(total),
+        "activity": round(100 * active / measured) if measured else None,
+    }
 
 
 def local_today() -> date:

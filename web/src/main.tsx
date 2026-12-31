@@ -3,9 +3,22 @@ import { createRoot } from "react-dom/client"
 
 import "./index.css"
 import { App } from "./App.tsx"
+import { MembersPage } from "./components/members.tsx"
+import { ProfilePage } from "./components/profile.tsx"
+import { ProjectsPage } from "./components/projects.tsx"
+import { TimePage } from "./components/time.tsx"
+import { pageAt } from "./lib/pages.ts"
+
+const PAGE = {
+  Dashboard: App,
+  Time: TimePage,
+  Projects: ProjectsPage,
+  Members: MembersPage,
+  Profile: ProfilePage,
+}[pageAt(window.location.pathname)]
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <PAGE />
   </StrictMode>
 )

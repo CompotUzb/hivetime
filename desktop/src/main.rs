@@ -34,6 +34,10 @@ const WORK_EVERY: i64 = 15;
 /// Seconds between two heartbeats of the running entry (Q178).
 const BEAT_EVERY: i64 = 60;
 
+/// Told when the server ended the running entry (Q186).
+const TIMER_ENDED: &str =
+    "Timer stopped: you started one on another computer, or this entry was changed on the web";
+
 /// What a background API call sends back to the window.
 enum Reply {
     Login(Result<String, ApiError>),
@@ -272,6 +276,14 @@ impl App {
             .store(self.running.is_some(), Ordering::Relaxed);
     }
 
+    /// Shows what the worker reports, and stops the timer when the worker ended its entry (Q186).
+    fn on_worker_message(&mut self, message: String, now: i64) {
+        if self.running.is_some() && matches!(self.store.running(), Ok(None)) {
+            self.stop_timer(now);
+        }
+        self.message = message;
+    }
+
     /// Stops the running time entry.
     fn stop_timer(&mut self, now: i64) {
         // The question ends with its entry, and unanswered means keep (Q173).
@@ -502,7 +514,7 @@ impl App {
         }
     }
 
-    /// The login card: logo, email, password and one Log in button and the server link.
+    /// The login card: logo, email, password and one Log in button and the Change server link.
     fn login_form(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let busy = self.pending.is_some();
         // Loaded outside memory_mut: load_texture takes the same context lock and would deadlock.
@@ -563,7 +575,7 @@ impl App {
                 let clicked = ui.vertical_centered(|ui| ui.add(button).clicked()).inner;
                 let mut opened = false;
                 if !self.server_open {
-                    let text = egui::RichText::new(format!("Server: {}", self.server))
+                    let text = egui::RichText::new("Change server")
                         .size(12.0)
                         .color(theme::MUTED);
                     let link = egui::Button::new(text).frame(false).truncate();
@@ -724,8 +736,8 @@ impl App {
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            let (email, role) = match &self.user {
-                Some(user) => (user.email.clone(), format!("{:?}", user.role)),
+            let (name, role) = match &self.user {
+                Some(user) => (user.shown_name().to_owned(), format!("{:?}", user.role)),
                 None => (
                     self.config.account.clone().unwrap_or_default(),
                     String::new(),
@@ -750,7 +762,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(egui::Label::new(egui::RichText::new(email).size(13.0)).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(name).size(13.0)).truncate());
                     ui.label(egui::RichText::new(role).size(12.0).color(theme::MUTED));
                 });
             });
@@ -1357,7 +1369,7 @@ impl eframe::App for App {
             .flat_map(Receiver::try_iter)
             .last()
         {
-            self.message = message;
+            self.on_worker_message(message, now());
         }
         self.take_updates();
         self.sync_when_due(ctx, now());
@@ -1393,6 +1405,8 @@ struct Worker {
     next_shot: Option<(i64, i64)>,
     /// Unix second the next heartbeat is due at.
     beat_at: i64,
+    /// The running entry last reported to the server and the second its next report is due (Q185).
+    report: Option<(String, i64)>,
 }
 
 impl Worker {
@@ -1402,6 +1416,7 @@ impl Worker {
             store: Store::open(store_path)?,
             next_shot: None,
             beat_at: 0,
+            report: None,
         })
     }
 
@@ -1438,18 +1453,29 @@ impl Worker {
     fn shoot(
         &mut self,
         now: i64,
-        capture: impl FnOnce() -> Option<Vec<u8>>,
+        capture: impl FnOnce() -> Option<Vec<Vec<u8>>>,
     ) -> Result<bool, ApiError> {
-        let Some(jpeg) = self.shot_due(now).then(capture).flatten() else {
+        let Some(monitors) = self.shot_due(now).then(capture).flatten() else {
             return Ok(false);
         };
         // An entry cut at an older heartbeat would leave this screenshot outside, and the server refuses it.
         self.store.beat(now).map_err(local)?;
-        self.store.add_screenshot(now, &jpeg).map_err(local)
+        // The shared moment is what makes them one screenshot on the web (Q189).
+        for jpeg in &monitors {
+            if !self.store.add_screenshot(now, jpeg).map_err(local)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
-    /// Uploads the stopped time entries with their activity, then the screenshots of entries the server has (Q106).
     fn upload(&mut self) -> Result<(), ApiError> {
+        self.upload_at(now())
+    }
+
+    /// Uploads the stopped time entries with their activity, reports the running one, then uploads the screenshots
+    /// of entries the server has (Q106, Q185).
+    fn upload_at(&mut self, now: i64) -> Result<(), ApiError> {
         // Read every round: the window logs in and out.
         let config = Config::load(&self.config_path);
         let Some(token) = config.token.as_deref() else {
@@ -1467,12 +1493,20 @@ impl Worker {
                 refused = true;
             }
         }
-        for shot in self.store.unsynced_screenshots().map_err(local)? {
+        let (reported, ended) = self.report_running(url, token, now)?;
+        for shot in self
+            .store
+            .unsynced_screenshots(reported.as_deref())
+            .map_err(local)?
+        {
             // A refused screenshot goes too: its entry was deleted or cut, so the server will never take it.
             api::upload_screenshot(url, token, &shot)?;
             self.store
                 .forget_screenshot(&shot.client_id)
                 .map_err(local)?;
+        }
+        if ended {
+            return Err(ApiError::Other(TIMER_ENDED.into()));
         }
         if refused {
             return Err(ApiError::Other(
@@ -1480,6 +1514,35 @@ impl Worker {
             ));
         }
         Ok(())
+    }
+
+    /// Reports the running entry at its start and then once a minute (Q185).
+    ///
+    /// Gives the entry's client id when the server took a report now, and whether the server has ended it (Q186).
+    fn report_running(
+        &mut self,
+        url: &str,
+        token: &str,
+        now: i64,
+    ) -> Result<(Option<String>, bool), ApiError> {
+        let Some(entry) = self.store.running_entry(now).map_err(local)? else {
+            return Ok((None, false));
+        };
+        if matches!(&self.report, Some((id, due)) if *id == entry.client_id && now < *due) {
+            return Ok((None, false));
+        }
+        let reported = api::report_running(url, token, &entry)?;
+        self.report = Some((entry.client_id.clone(), now + SYNC_EVERY));
+        Ok(match reported {
+            None => (None, false),
+            Some(reported) if reported.running => (Some(entry.client_id), false),
+            Some(reported) => {
+                let ended = self
+                    .store
+                    .end_running(&entry.client_id, &reported.stopped_at);
+                (None, ended.map_err(local)?)
+            }
+        })
     }
 
     /// Seconds to sleep: until the planned screenshot moment, at most WORK_EVERY.
@@ -1749,6 +1812,10 @@ fn main() -> eframe::Result {
                     for result in [beat, shot.map(|_| ()), worker.upload()] {
                         // A rejected token is left to the window's own check: acting here could log out a newer login.
                         if let Err(ApiError::Other(e)) = result {
+                            // The window is often hidden, and time would go on untracked.
+                            if e == TIMER_ENDED {
+                                notify::show(&e);
+                            }
                             let _ = sender.send(e);
                             ctx.request_repaint();
                         }
@@ -1815,6 +1882,7 @@ mod tests {
     fn user() -> User {
         User {
             email: "owner@example.com".into(),
+            name: None,
             role: Role::Owner,
             organization: Organization {
                 name: "Hive".into(),
@@ -2064,7 +2132,14 @@ mod tests {
 
     /// Puts a server answering every request with `status` in place of the app's; hands back the requests it got.
     fn serving(app: &mut App, status: &'static str) -> Arc<Mutex<Vec<String>>> {
-        let (url, seen) = listening(status);
+        let server = listening(status);
+        moved_to(app, server)
+    }
+
+    fn moved_to(
+        app: &mut App,
+        (url, seen): (String, Arc<Mutex<Vec<String>>>),
+    ) -> Arc<Mutex<Vec<String>>> {
         // Stands in for the server the entries were tracked on, so they move along.
         rusqlite::Connection::open(db_path(app))
             .unwrap()
@@ -2078,6 +2153,14 @@ mod tests {
 
     /// The address of a server answering every request with `status`, and the requests it got.
     fn listening(status: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        answering(
+            status,
+            r#"{"running": true, "stopped_at": "2026-12-08T11:01:00Z"}"#,
+        )
+    }
+
+    /// Like `listening`, with `report` as the answer to a report of the running entry.
+    fn answering(status: &'static str, report: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -2104,8 +2187,14 @@ mod tests {
                 log.lock()
                     .unwrap()
                     .push(head[0].rsplit_once(' ').unwrap().0.to_string());
+                let body = if head[0].starts_with("PUT") {
+                    report
+                } else {
+                    "{}"
+                };
                 let answer = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
                 );
                 reader.into_inner().write_all(answer.as_bytes()).unwrap();
             }
@@ -2311,11 +2400,88 @@ mod tests {
     }
 
     #[test]
-    fn the_worker_leaves_a_running_entry() {
+    fn the_worker_reports_a_running_entry_and_leaves_it_running() {
         let mut app = tracking("worker-running");
-        let seen = serving(&mut app, "201 Created");
+        let seen = serving(&mut app, "200 OK");
         assert_eq!(worker(&app).upload(), Ok(()));
-        assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+        assert_eq!(*seen.lock().unwrap(), ["PUT /api/time-entries/running"]);
+        assert!(app.store.running().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_running_entry_is_reported_once_a_minute_and_at_every_start() {
+        let mut app = tracking("report-pace");
+        let seen = serving(&mut app, "200 OK");
+        let mut worker = worker(&app);
+        worker.upload_at(5_000).unwrap();
+        worker.upload_at(5_015).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        worker.upload_at(5_060).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        app.start_task(12, 5_061);
+        worker.upload_at(5_062).unwrap();
+        // The finished entry goes first, so the server never has two running.
+        assert_eq!(
+            seen.lock().unwrap()[2..],
+            ["POST /api/time-entries", "PUT /api/time-entries/running"]
+        );
+    }
+
+    #[test]
+    fn screenshots_of_the_running_entry_go_up_after_its_report() {
+        let mut app = tracking("live-shot");
+        let mut worker = worker(&app);
+        shot_seconds(&mut worker, 1_000, 1_200, Some(b"fake-jpeg"));
+        let seen = serving(&mut app, "200 OK");
+        worker.upload_at(1_200).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["PUT /api/time-entries/running", "POST /api/screenshots"]
+        );
+        // One taken after a report waits for the next: the server refuses it outside the entry it knows.
+        shot_seconds(&mut worker, 1_200, 1_800, Some(b"fake-jpeg"));
+        worker.upload_at(1_215).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        worker.upload_at(1_800).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_timer_ended_by_the_server_stops_here_at_the_servers_time() {
+        let mut app = tracking("ended-elsewhere");
+        // 1970-01-01T00:20:00Z is second 1200.
+        let server = answering(
+            "200 OK",
+            r#"{"running": false, "stopped_at": "1970-01-01T00:20:00Z"}"#,
+        );
+        moved_to(&mut app, server);
+        let Err(ApiError::Other(message)) = worker(&app).upload_at(5_000) else {
+            panic!("the user is not told");
+        };
+        assert!(message.contains("Timer stopped"), "{message}");
+        assert_eq!(app.store.entries().unwrap()[0].stopped_at, Some(1_200));
+        // The server has it already.
+        assert_eq!(waiting(&app), Vec::<String>::new());
+
+        app.on_worker_message(message.clone(), 5_001);
+        assert!(app.running.is_none());
+        assert_eq!(app.message, message);
+    }
+
+    #[test]
+    fn a_worker_message_leaves_a_running_timer_alone() {
+        let mut app = tracking("message-running");
+        app.on_worker_message("Could not reach the server".into(), 5_000);
+        assert!(app.running.is_some());
+        assert!(app.store.running().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_server_without_reports_does_not_stop_the_timer() {
+        let mut app = tracking("report-old-server");
+        serving(&mut app, "405 Method Not Allowed");
+        assert_eq!(worker(&app).upload_at(5_000), Ok(()));
+        assert!(app.store.running().unwrap().is_some());
     }
 
     #[test]
@@ -3106,16 +3272,17 @@ mod tests {
     }
 
     #[test]
-    fn the_server_link_shows_the_address_and_opens_the_field() {
+    fn the_server_link_hides_the_address_and_opens_the_field() {
         let mut app = app("server-link", None);
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let card = login_card(&mut app, &ctx, vec![]);
         let link = card
             .iter()
-            .find(|(_, text)| text == "Server: http://127.0.0.1:9")
+            .find(|(_, text)| text == "Change server")
             .expect("no server link on the login card");
         assert!(!card.iter().any(|(_, text)| text == "Server"));
+        assert!(!card.iter().any(|(_, text)| text.contains("127.0.0.1")));
         let click = egui::accesskit::ActionRequest {
             action: egui::accesskit::Action::Click,
             target: link.0,
@@ -3131,7 +3298,7 @@ mod tests {
         let texts: Vec<_> = card.iter().map(|(_, text)| text.as_str()).collect();
         assert!(texts.contains(&"Server"), "{texts:?}");
         assert!(texts.contains(&"http://127.0.0.1:9"), "{texts:?}");
-        assert!(!texts.contains(&"Server: http://127.0.0.1:9"), "{texts:?}");
+        assert!(!texts.contains(&"Change server"), "{texts:?}");
     }
 
     #[test]
@@ -3281,7 +3448,7 @@ mod tests {
 
     /// Runs the worker's clock over `from..to` with a fake capture; the seconds a screenshot was saved at.
     fn shot_seconds(worker: &mut Worker, from: i64, to: i64, jpeg: Option<&[u8]>) -> Vec<i64> {
-        let capture = || jpeg.map(<[u8]>::to_vec);
+        let capture = || jpeg.map(|jpeg| vec![jpeg.to_vec()]);
         (from..to)
             .filter(|&second| worker.shoot(second, capture) == Ok(true))
             .collect()
@@ -3304,9 +3471,26 @@ mod tests {
             "POST /api/screenshots",
         ];
         assert_eq!(*seen.lock().unwrap(), entry_then_shots);
-        assert_eq!(stored(&app).unsynced_screenshots().unwrap(), vec![]);
+        assert_eq!(stored(&app).unsynced_screenshots(None).unwrap(), vec![]);
         let files = fs::read_dir(db_path(&app).with_file_name("screenshots")).unwrap();
         assert_eq!(files.count(), 0);
+    }
+
+    #[test]
+    fn each_monitor_is_a_screenshot_of_the_same_moment() {
+        let app = tracking("two-monitors");
+        let mut worker = worker(&app);
+        worker.next_shot = Some((600, 1_100));
+        let monitors = || Some(vec![b"left".to_vec(), b"right".to_vec()]);
+        assert_eq!(worker.shoot(1_100, monitors), Ok(true));
+        let entry = app.store.entries().unwrap().remove(0).client_id;
+        let shots = stored(&app).unsynced_screenshots(Some(&entry)).unwrap();
+        let [left, right] = &shots[..] else {
+            panic!("{shots:?}");
+        };
+        assert_eq!(left.taken_at, right.taken_at);
+        assert_eq!(fs::read(&left.path).unwrap(), b"left");
+        assert_eq!(fs::read(&right.path).unwrap(), b"right");
     }
 
     #[test]
@@ -3343,7 +3527,7 @@ mod tests {
         let store = stored(&app);
         store.mark_synced(&waiting(&app)[0]).unwrap();
         assert!(worker.upload().is_err());
-        let [shot] = &store.unsynced_screenshots().unwrap()[..] else {
+        let [shot] = &store.unsynced_screenshots(None).unwrap()[..] else {
             panic!("expected the screenshot to wait");
         };
         assert!(shot.path.exists());
